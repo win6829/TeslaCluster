@@ -160,14 +160,21 @@ class TunnelInertiaFilter {
 }
 
 // ==========================================
-// 2. 공공데이터 과속카메라 매니저 (일일 1회 자동 + 수동 업데이트)
+// 2. 공공데이터 과속카메라 매니저 (직선코스 필터 + 고속도로 1km / 국도·전용도로 500m)
 // ==========================================
 data class SpeedCamera(
     val lat: Double,
     val lon: Double,
     val limitKmh: Int,
-    val type: String
-)
+    val type: String,
+    val roadType: String = "",
+    val roadName: String = ""
+) {
+    val isHighway: Boolean
+        get() = roadType.contains("고속") ||
+            roadName.contains("고속도로") ||
+            roadName.contains("고속국도")
+}
 
 data class ActiveCameraAlert(
     val camera: SpeedCamera,
@@ -259,7 +266,9 @@ class SpeedCameraManager(private val context: Context) {
                     lat = obj.getDouble("lat"),
                     lon = obj.getDouble("lon"),
                     limitKmh = limit,
-                    type = obj.optString("type", "과속")
+                    type = obj.optString("type", "과속"),
+                    roadType = obj.optString("roadType", ""),
+                    roadName = obj.optString("roadName", "")
                 )
             )
         }
@@ -268,11 +277,13 @@ class SpeedCameraManager(private val context: Context) {
 
     fun findNearestAheadCamera(
         currentLoc: Location,
-        currentSpeedKmh: Float
+        currentSpeedKmh: Float,
+        currentRoadName: String = ""
     ): ActiveCameraAlert? {
         if (cameras.isEmpty()) return null
 
         val myBearing = if (currentLoc.hasBearing()) currentLoc.bearing else -1f
+        val normCurrentRoad = currentRoadName.replace(" ", "")
         val results = FloatArray(2)
         var bestCam: SpeedCamera? = null
         var bestDist = Float.MAX_VALUE
@@ -282,19 +293,38 @@ class SpeedCameraManager(private val context: Context) {
                 abs(cam.lon - currentLoc.longitude) > 0.015
             ) continue
 
+            // 도로 등급별 안내 거리: 고속도로 1000m, 국도/자동차전용도로/일반도로 500m
+            val maxAlertDist = if (cam.isHighway) 1000f else 500f
+
             Location.distanceBetween(
                 currentLoc.latitude, currentLoc.longitude,
                 cam.lat, cam.lon,
                 results
             )
             val dist = results[0]
-            if (dist > 1000f || dist < 15f) continue
+            if (dist > maxAlertDist || dist < 15f) continue
 
+            // 1) 직선 주행 코스 필터: 진행 방향 기준 각도 + 횡방향 이격 거리(Cross-track) 제한
             if (myBearing >= 0f && currentSpeedKmh > 5f) {
                 val bearingToCam = (results[1] + 360f) % 360f
                 var diff = abs(myBearing - bearingToCam)
                 if (diff > 180f) diff = 360f - diff
-                if (diff > 35f) continue
+
+                val maxAngleDeg = if (cam.isHighway) 18f else 14f
+                if (diff > maxAngleDeg) continue
+
+                // 내 직진 연장선에서 좌우로 벗어난 거리(m) 계산 -> 옆 도로(좌/우회전 도로) 카메라 차단
+                val crossTrackMeters = dist * sin(Math.toRadians(diff.toDouble())).toFloat()
+                val maxCrossTrackMeters = if (cam.isHighway) 65f else 35f
+                if (crossTrackMeters > maxCrossTrackMeters) continue
+            }
+
+            // 2) 현재 주행 도로명과 카메라 도로노선명 모두 확인될 때 서로 다른 도로면 제외
+            val normCamRoad = cam.roadName.replace(" ", "")
+            if (normCurrentRoad.isNotEmpty() && normCamRoad.isNotEmpty()) {
+                val isSameRoad = normCurrentRoad.contains(normCamRoad) ||
+                    normCamRoad.contains(normCurrentRoad)
+                if (!isSameRoad) continue
             }
 
             if (dist < bestDist) {
@@ -408,6 +438,7 @@ fun TeslaClusterScreen() {
 
     var lastLocation by remember { mutableStateOf<Location?>(null) }
     var currentAddress by remember { mutableStateOf("위치 수신 대기 중...") }
+    var currentRoadName by remember { mutableStateOf("") }
     var lastGeocodedLocation by remember { mutableStateOf<Location?>(null) }
     var currentTimeText by remember { mutableStateOf("") }
     var currentDateText by remember { mutableStateOf("") }
@@ -585,6 +616,7 @@ fun TeslaClusterScreen() {
         }
     }
 
+    val latestRoadName by rememberUpdatedState(currentRoadName)
     DisposableEffect(hasLocationPermission) {
         if (!hasLocationPermission) return@DisposableEffect onDispose {}
 
@@ -603,7 +635,11 @@ fun TeslaClusterScreen() {
                 isTunnelMode = motion.isTunnelMode
 
                 lastLocation = loc
-                activeCameraAlert = cameraManager.findNearestAheadCamera(loc, motion.speedKmh)
+                activeCameraAlert = cameraManager.findNearestAheadCamera(
+                    currentLoc = loc,
+                    currentSpeedKmh = motion.speedKmh,
+                    currentRoadName = latestRoadName
+                )
             }
         }
 
@@ -629,7 +665,7 @@ fun TeslaClusterScreen() {
     LaunchedEffect(lastLocation) {
         val loc = lastLocation ?: return@LaunchedEffect
         val prevGeo = lastGeocodedLocation
-        if (prevGeo == null || prevGeo.distanceTo(loc) > 200f) {
+        if (prevGeo == null || prevGeo.distanceTo(loc) > 120f) {
             lastGeocodedLocation = loc
             withContext(Dispatchers.IO) {
                 try {
@@ -642,6 +678,7 @@ fun TeslaClusterScreen() {
                         val locality = addr.locality ?: addr.subAdminArea ?: ""
                         val subLocality = addr.subLocality ?: ""
                         val thoroughfare = addr.thoroughfare ?: ""
+                        currentRoadName = thoroughfare
                         currentAddress = listOf(admin, locality, subLocality, thoroughfare)
                             .filter { it.isNotBlank() }
                             .distinct()
@@ -895,7 +932,6 @@ fun TeslaClusterScreen() {
             }
         }
 
-        // 정중앙 상단(차량 위쪽 하늘 공간)에 2배 크기로 제한속도 표지판 표시
         SpeedLimitSignBadge(
             alert = effectiveCameraAlert,
             modifier = Modifier
@@ -1147,7 +1183,6 @@ fun OverspeedWarningOverlay(isOverspeed: Boolean) {
         }
         try {
             while (true) {
-                // "띠-띠-띠-띡" (짧은 비프 3번 후 높은 비프 1번, 전체 주기 1초)
                 toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 70)
                 delay(120L)
                 toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 70)

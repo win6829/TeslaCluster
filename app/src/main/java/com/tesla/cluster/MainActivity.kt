@@ -11,6 +11,8 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.location.Geocoder
 import android.location.Location
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -24,7 +26,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -61,16 +64,18 @@ import androidx.core.content.ContextCompat
 import com.google.android.gms.location.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.*
-import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.roundToInt
-import kotlin.math.sin
+import kotlin.math.*
 
 enum class WeatherType(val label: String, val dayIcon: String, val nightIcon: String) {
     CLEAR("맑음", "☀️", "🌕"),
@@ -82,6 +87,239 @@ enum class WeatherType(val label: String, val dayIcon: String, val nightIcon: St
 enum class ClusterTheme {
     NEON_IONIQ,
     CHRISTMAS
+}
+
+// ==========================================
+// 1. 터널 관성 주행 필터
+// ==========================================
+data class FilteredMotion(
+    val speedKmh: Float,
+    val addedDistanceMeters: Float,
+    val isTunnelMode: Boolean
+)
+
+class TunnelInertiaFilter {
+    private var lastValidSpeedKmh: Float = 0f
+    private var lastValidLocation: Location? = null
+    private var lastGpsTimeMs: Long = 0L
+    private var lastTickTimeMs: Long = 0L
+
+    fun onLocationUpdate(loc: Location, nowMs: Long = System.currentTimeMillis()): FilteredMotion {
+        val isGoodGps = loc.accuracy in 0.1f..30f
+        if (!isGoodGps) {
+            return onTick(nowMs)
+        }
+
+        val rawSpeed = if (loc.hasSpeed()) loc.speed * 3.6f else 0f
+        val currentSpeedKmh = if (rawSpeed < 1.5f) 0f else rawSpeed
+        var addedDist = 0f
+
+        lastValidLocation?.let { prev ->
+            val dtSec = ((nowMs - lastGpsTimeMs) / 1000f).coerceAtLeast(0.1f)
+            val dist = prev.distanceTo(loc)
+            val maxReasonableDist = max(150f, dtSec * 80f)
+            if (dist in 1.0f..maxReasonableDist) {
+                addedDist = dist
+            }
+        }
+
+        lastValidLocation = loc
+        lastValidSpeedKmh = currentSpeedKmh
+        lastGpsTimeMs = nowMs
+        lastTickTimeMs = nowMs
+
+        return FilteredMotion(
+            speedKmh = currentSpeedKmh,
+            addedDistanceMeters = addedDist,
+            isTunnelMode = false
+        )
+    }
+
+    fun onTick(nowMs: Long = System.currentTimeMillis()): FilteredMotion {
+        if (lastGpsTimeMs == 0L) return FilteredMotion(0f, 0f, false)
+
+        val gapMs = nowMs - lastGpsTimeMs
+        // GPS가 1.5초 이상 끊겼고 직전 속도가 15km/h 이상이면 터널 관성 모드 작동
+        if (gapMs > 1500L && lastValidSpeedKmh >= 15f) {
+            val dtSec = ((nowMs - lastTickTimeMs) / 1000f).coerceIn(0f, 2f)
+            lastTickTimeMs = nowMs
+
+            // 3초까지는 직전 속도 유지, 이후 서서히 감속
+            val decaySec = ((gapMs - 3000L).coerceAtLeast(0L)) / 1000f
+            val holdSpeedKmh = (lastValidSpeedKmh - decaySec * 1.5f).coerceAtLeast(0f)
+            val estimatedDist = (holdSpeedKmh / 3.6f) * dtSec
+
+            return FilteredMotion(
+                speedKmh = holdSpeedKmh,
+                addedDistanceMeters = estimatedDist,
+                isTunnelMode = true
+            )
+        }
+
+        lastTickTimeMs = nowMs
+        return FilteredMotion(lastValidSpeedKmh, 0f, false)
+    }
+}
+
+// ==========================================
+// 2. 공공데이터 과속카메라 매니저 (일일 1회 자동 + 수동 업데이트)
+// ==========================================
+data class SpeedCamera(
+    val lat: Double,
+    val lon: Double,
+    val limitKmh: Int,
+    val type: String
+)
+
+data class ActiveCameraAlert(
+    val camera: SpeedCamera,
+    val distanceMeters: Int,
+    val isOverspeed: Boolean
+)
+
+enum class DbUpdateState { IDLE, UPDATING, SUCCESS, FAILED }
+
+class SpeedCameraManager(private val context: Context) {
+    companion object {
+        // TODO: 나중에 네 GitHub Pages 주소로 변경해줘!
+        private const val VERSION_URL = "https://내아이디.github.io/camera-db/version.json"
+        private const val CAMERAS_URL = "https://내아이디.github.io/camera-db/cameras.json"
+        private const val PREFS_NAME = "camera_db_prefs"
+        private const val KEY_LAST_CHECK = "last_check_ms"
+        private const val KEY_VERSION = "db_version"
+        private const val ONE_DAY_MS = 24L * 60L * 60L * 1000L
+    }
+
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val localFile = File(context.filesDir, "cameras.json")
+
+    @Volatile
+    private var cameras: List<SpeedCamera> = emptyList()
+
+    private val _updateState = MutableStateFlow(DbUpdateState.IDLE)
+    val updateState: StateFlow<DbUpdateState> = _updateState
+
+    suspend fun initAndCheckUpdate(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (cameras.isEmpty()) {
+            loadLocalOrAssetDb()
+        }
+
+        val now = System.currentTimeMillis()
+        val lastCheck = prefs.getLong(KEY_LAST_CHECK, 0L)
+        if (!force && (now - lastCheck) < ONE_DAY_MS) return@withContext
+
+        if (_updateState.value == DbUpdateState.UPDATING) return@withContext
+        _updateState.value = DbUpdateState.UPDATING
+
+        try {
+            val versionJson = fetchText(VERSION_URL)
+            val remoteVersion = JSONObject(versionJson).optString("version", "")
+            val currentVersion = prefs.getString(KEY_VERSION, "") ?: ""
+
+            if (remoteVersion.isNotEmpty() && (force || remoteVersion != currentVersion)) {
+                val camerasJson = fetchText(CAMERAS_URL)
+                val parsed = parseCameras(camerasJson)
+                if (parsed.isNotEmpty()) {
+                    localFile.writeText(camerasJson)
+                    cameras = parsed
+                    prefs.edit()
+                        .putString(KEY_VERSION, remoteVersion)
+                        .putLong(KEY_LAST_CHECK, now)
+                        .apply()
+                }
+            } else {
+                prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
+            }
+            _updateState.value = DbUpdateState.SUCCESS
+        } catch (_: Exception) {
+            _updateState.value = DbUpdateState.FAILED
+        }
+    }
+
+    private fun loadLocalOrAssetDb() {
+        try {
+            val text = when {
+                localFile.exists() -> localFile.readText()
+                else -> context.assets.open("cameras.json").bufferedReader().use { it.readText() }
+            }
+            cameras = parseCameras(text)
+        } catch (_: Exception) {
+            cameras = emptyList()
+        }
+    }
+
+    private fun parseCameras(jsonText: String): List<SpeedCamera> {
+        val arr = JSONArray(jsonText)
+        val result = ArrayList<SpeedCamera>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            val limit = obj.optInt("limit", 0)
+            if (limit <= 0) continue
+            result.add(
+                SpeedCamera(
+                    lat = obj.getDouble("lat"),
+                    lon = obj.getDouble("lon"),
+                    limitKmh = limit,
+                    type = obj.optString("type", "과속")
+                )
+            )
+        }
+        return result
+    }
+
+    fun findNearestAheadCamera(
+        currentLoc: Location,
+        currentSpeedKmh: Float
+    ): ActiveCameraAlert? {
+        if (cameras.isEmpty()) return null
+
+        val myBearing = if (currentLoc.hasBearing()) currentLoc.bearing else -1f
+        val results = FloatArray(2)
+        var bestCam: SpeedCamera? = null
+        var bestDist = Float.MAX_VALUE
+
+        for (cam in cameras) {
+            if (abs(cam.lat - currentLoc.latitude) > 0.012 ||
+                abs(cam.lon - currentLoc.longitude) > 0.015
+            ) continue
+
+            Location.distanceBetween(
+                currentLoc.latitude, currentLoc.longitude,
+                cam.lat, cam.lon,
+                results
+            )
+            val dist = results[0]
+            if (dist > 1000f || dist < 15f) continue
+
+            if (myBearing >= 0f && currentSpeedKmh > 5f) {
+                val bearingToCam = (results[1] + 360f) % 360f
+                var diff = abs(myBearing - bearingToCam)
+                if (diff > 180f) diff = 360f - diff
+                if (diff > 35f) continue
+            }
+
+            if (dist < bestDist) {
+                bestDist = dist
+                bestCam = cam
+            }
+        }
+
+        val target = bestCam ?: return null
+        return ActiveCameraAlert(
+            camera = target,
+            distanceMeters = bestDist.toInt(),
+            isOverspeed = currentSpeedKmh > target.limitKmh
+        )
+    }
+
+    private fun fetchText(urlStr: String): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 8000
+            requestMethod = "GET"
+        }
+        return conn.inputStream.bufferedReader().use { it.readText() }
+    }
 }
 
 private fun formatDriveTime(totalSeconds: Float): String {
@@ -135,7 +373,12 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun TeslaClusterScreen() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("tesla_cluster_prefs", Context.MODE_PRIVATE) }
+
+    val tunnelFilter = remember { TunnelInertiaFilter() }
+    val cameraManager = remember { SpeedCameraManager(context) }
+    val dbUpdateState by cameraManager.updateState.collectAsState()
 
     var currentTheme by remember {
         val savedName = prefs.getString("last_theme", ClusterTheme.NEON_IONIQ.name)
@@ -149,6 +392,9 @@ fun TeslaClusterScreen() {
     val currentMaxSpeed = 240f
 
     var gpsSpeedKmh by remember { mutableFloatStateOf(0f) }
+    var isTunnelMode by remember { mutableStateOf(false) }
+    var activeCameraAlert by remember { mutableStateOf<ActiveCameraAlert?>(null) }
+
     var isTestDriving by remember { mutableStateOf(false) }
     var testSpeedKmh by remember { mutableFloatStateOf(0f) }
     var testAccelerating by remember { mutableStateOf(true) }
@@ -206,6 +452,29 @@ fun TeslaClusterScreen() {
                     arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
                 )
             } catch (_: Exception) {
+            }
+        }
+    }
+
+    // 앱 시작 시 1일 1회 카메라 DB 자동 체크
+    LaunchedEffect(Unit) {
+        delay(1500L)
+        cameraManager.initAndCheckUpdate(force = false)
+    }
+
+    // 0.25초마다 터널 관성 주행 체크
+    LaunchedEffect(hasLocationPermission, isTestDriving) {
+        while (true) {
+            delay(250L)
+            if (hasLocationPermission && !isTestDriving) {
+                val motion = tunnelFilter.onTick()
+                if (motion.isTunnelMode) {
+                    isTunnelMode = true
+                    gpsSpeedKmh = motion.speedKmh
+                    totalDistanceMeters += motion.addedDistanceMeters
+                } else {
+                    isTunnelMode = false
+                }
             }
         }
     }
@@ -269,7 +538,6 @@ fun TeslaClusterScreen() {
                     }
                 }
 
-                // 차량이 한 번 움직이기 시작하면 리셋 전까지 운행시간 연속 누적
                 if (isTripRunning) {
                     tripDurationSec += dtSec
                 }
@@ -278,6 +546,10 @@ fun TeslaClusterScreen() {
     }
 
     val displayedSpeedInt = smoothSpeedKmh.roundToInt().coerceIn(0, 240)
+    val effectiveCameraAlert = activeCameraAlert?.let {
+        it.copy(isOverspeed = smoothSpeedKmh > it.camera.limitKmh)
+    }
+
     val resetTrip = {
         totalDistanceMeters = 0f
         tripDurationSec = 0f
@@ -328,18 +600,13 @@ fun TeslaClusterScreen() {
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
-                val speed = if (loc.hasSpeed()) loc.speed * 3.6f else 0f
-                gpsSpeedKmh = if (speed < 1.5f) 0f else speed
+                val motion = tunnelFilter.onLocationUpdate(loc)
+                gpsSpeedKmh = motion.speedKmh
+                totalDistanceMeters += motion.addedDistanceMeters
+                isTunnelMode = motion.isTunnelMode
 
-                lastLocation?.let { prev ->
-                    if (loc.accuracy < 25f) {
-                        val dist = prev.distanceTo(loc)
-                        if (dist in 1.0f..150.0f) {
-                            totalDistanceMeters += dist
-                        }
-                    }
-                }
                 lastLocation = loc
+                activeCameraAlert = cameraManager.findNearestAheadCamera(loc, motion.speedKmh)
             }
         }
 
@@ -452,6 +719,8 @@ fun TeslaClusterScreen() {
             .fillMaxSize()
             .background(if (isIoniqDayLight) Color(0xFFF3F6FA) else Color(0xFF000000))
     ) {
+        val screenWidth = maxWidth
+
         if (currentTheme == ClusterTheme.NEON_IONIQ) {
             val bgTopColor by animateColorAsState(
                 targetValue = if (activeIsDay) Color(0xFFEAF2FA) else Color(0xFF020408),
@@ -631,6 +900,14 @@ fun TeslaClusterScreen() {
             }
         }
 
+        // 차량 아이콘 ↔ 속도계 사이 빈 공간에 제한속도 표지판 표시
+        SpeedLimitSignBadge(
+            alert = effectiveCameraAlert,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(x = -(screenWidth * 0.13f), y = 26.dp)
+        )
+
         if (activeWeather == WeatherType.RAIN || activeWeather == WeatherType.SNOW) {
             WeatherPrecipitationOverlay(
                 weather = activeWeather,
@@ -707,6 +984,19 @@ fun TeslaClusterScreen() {
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 카메라 DB 상태 & 수동 업데이트 버튼
+                    CameraDbStatusBadge(
+                        state = dbUpdateState,
+                        chipBg = topChipBg,
+                        chipBorder = topChipBorder,
+                        textColor = topPrimaryText,
+                        onManualUpdateClick = {
+                            scope.launch { cameraManager.initAndCheckUpdate(force = true) }
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
                     val dayNightLabel = if (activeIsDay) "☀️ 낮" else "🌙 밤"
                     val dayNightTag = if (manualIsDay != null) "*" else ""
                     Row(
@@ -766,13 +1056,21 @@ fun TeslaClusterScreen() {
                         modifier = Modifier
                             .size(9.dp)
                             .background(
-                                if (lastLocation != null) Color(0xFF00E676) else Color(0xFFF59E0B),
+                                when {
+                                    isTunnelMode -> Color(0xFF38BDF8)
+                                    lastLocation != null -> Color(0xFF00E676)
+                                    else -> Color(0xFFF59E0B)
+                                },
                                 CircleShape
                             )
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (lastLocation != null) "GPS" else "탐색중",
+                        text = when {
+                            isTunnelMode -> "터널"
+                            lastLocation != null -> "GPS"
+                            else -> "탐색중"
+                        },
                         color = if (isXmas) Color(0xFF4ADE80) else topAccentText,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
@@ -797,9 +1095,141 @@ fun TeslaClusterScreen() {
                 )
             }
         }
+
+        // 과속 시에만 붉은색 음영 깜빡임 + 경고음
+        OverspeedWarningOverlay(isOverspeed = effectiveCameraAlert?.isOverspeed == true)
     }
 }
 
+// ==========================================
+// 3. 제한속도 표지판 / 과속 경고 / DB 업데이트 배지 UI
+// ==========================================
+@Composable
+fun SpeedLimitSignBadge(
+    alert: ActiveCameraAlert?,
+    modifier: Modifier = Modifier
+) {
+    if (alert == null) return
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(68.dp)
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(width = 6.5.dp, color = Color(0xFFD32F2F), shape = CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = alert.camera.limitKmh.toString(),
+                color = Color.Black,
+                fontSize = if (alert.camera.limitKmh >= 100) 22.sp else 26.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = "${alert.distanceMeters}m",
+            color = if (alert.isOverspeed) Color(0xFFFF5252) else Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+fun OverspeedWarningOverlay(isOverspeed: Boolean) {
+    LaunchedEffect(isOverspeed) {
+        if (!isOverspeed) return@LaunchedEffect
+        val toneGen = try {
+            ToneGenerator(AudioManager.STREAM_ALARM, 90)
+        } catch (_: Exception) {
+            null
+        }
+        try {
+            while (true) {
+                toneGen?.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 250)
+                delay(3000L)
+            }
+        } finally {
+            toneGen?.release()
+        }
+    }
+
+    if (!isOverspeed) return
+
+    val infiniteTransition = rememberInfiniteTransition(label = "overspeed_blink")
+    val alpha by infiniteTransition.animateFloat(
+        initialValue = 0.08f,
+        targetValue = 0.42f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(450, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "red_alpha"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color(0xFFFF1744).copy(alpha = alpha)
+                    )
+                )
+            )
+    )
+}
+
+@Composable
+fun CameraDbStatusBadge(
+    state: DbUpdateState,
+    chipBg: Color,
+    chipBorder: Color,
+    textColor: Color,
+    onManualUpdateClick: () -> Unit
+) {
+    val label = when (state) {
+        DbUpdateState.UPDATING -> "🔄 DB 업데이트 중..."
+        DbUpdateState.SUCCESS -> "📷 DB 최신"
+        DbUpdateState.FAILED -> "⚠️ DB 재시도"
+        DbUpdateState.IDLE -> "📷 DB 갱신"
+    }
+    val bgColor = when (state) {
+        DbUpdateState.UPDATING -> Color(0xFF0284C7).copy(alpha = 0.85f)
+        DbUpdateState.FAILED -> Color(0xFFD32F2F).copy(alpha = 0.85f)
+        else -> chipBg
+    }
+    val labelColor = if (state == DbUpdateState.UPDATING || state == DbUpdateState.FAILED) Color.White else textColor
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .background(bgColor, RoundedCornerShape(12.dp))
+            .border(1.dp, chipBorder, RoundedCornerShape(12.dp))
+            .clickable(enabled = state != DbUpdateState.UPDATING) { onManualUpdateClick() }
+            .padding(horizontal = 9.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            color = labelColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+// ==========================================
+// 이하 기존 테마 / 속도계 / 트립 / 날씨 UI 동일
+// ==========================================
 private fun DrawScope.drawChristmasWreathFrame(
     center: Offset,
     wreathRadius: Float,
@@ -932,7 +1362,6 @@ fun ChristmasRedSpeedometer240(
                 style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // 내부 바탕색/블러 처리 없이 진행 링과 바늘만 투명하게 표시
             if (currentSweep > 0.5f) {
                 val sweepFrac = (currentSweep / 360f).coerceIn(0.01f, 0.76f)
                 rotate(degrees = startAngle, pivot = center) {
@@ -1612,7 +2041,6 @@ fun GradientSpeedometer240(
                 style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // 내부 바탕색/블러 처리 없이 진행 링과 바늘만 투명하게 표시
             if (currentSweep > 0.5f) {
                 val sweepFrac = (currentSweep / 360f).coerceIn(0.01f, 0.76f)
                 rotate(degrees = startAngle, pivot = center) {

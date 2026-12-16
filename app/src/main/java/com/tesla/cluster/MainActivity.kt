@@ -716,8 +716,6 @@ fun TeslaClusterScreen() {
             .fillMaxSize()
             .background(if (isIoniqDayLight) Color(0xFFF3F6FA) else Color(0xFF000000))
     ) {
-        val screenWidth = maxWidth
-
         if (currentTheme == ClusterTheme.NEON_IONIQ) {
             val bgTopColor by animateColorAsState(
                 targetValue = if (activeIsDay) Color(0xFFEAF2FA) else Color(0xFF020408),
@@ -897,11 +895,12 @@ fun TeslaClusterScreen() {
             }
         }
 
+        // 정중앙 상단(차량 위쪽 하늘 공간)에 2배 크기로 제한속도 표지판 표시
         SpeedLimitSignBadge(
             alert = effectiveCameraAlert,
             modifier = Modifier
-                .align(Alignment.Center)
-                .offset(x = -(screenWidth * 0.13f), y = 26.dp)
+                .align(Alignment.TopCenter)
+                .padding(top = 54.dp)
         )
 
         if (activeWeather == WeatherType.RAIN || activeWeather == WeatherType.SNOW) {
@@ -1096,7 +1095,7 @@ fun TeslaClusterScreen() {
 }
 
 // ==========================================
-// 3. 제한속도 표지판 / 과속 경고 / DB 업데이트 배지 UI
+// 3. 제한속도 표지판 (2배 크기) / 과속 경고 (1초마다 띠띠띠띡) / DB 배지
 // ==========================================
 @Composable
 fun SpeedLimitSignBadge(
@@ -1111,28 +1110,28 @@ fun SpeedLimitSignBadge(
     ) {
         Box(
             modifier = Modifier
-                .size(68.dp)
+                .size(136.dp)
                 .clip(CircleShape)
                 .background(Color.White)
-                .border(width = 6.5.dp, color = Color(0xFFD32F2F), shape = CircleShape),
+                .border(width = 12.dp, color = Color(0xFFD32F2F), shape = CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = alert.camera.limitKmh.toString(),
                 color = Color.Black,
-                fontSize = if (alert.camera.limitKmh >= 100) 22.sp else 26.sp,
+                fontSize = if (alert.camera.limitKmh >= 100) 44.sp else 54.sp,
                 fontWeight = FontWeight.ExtraBold
             )
         }
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = "${alert.distanceMeters}m",
             color = if (alert.isOverspeed) Color(0xFFFF5252) else Color.White,
-            fontSize = 13.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier
-                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         )
     }
 }
@@ -1142,14 +1141,21 @@ fun OverspeedWarningOverlay(isOverspeed: Boolean) {
     LaunchedEffect(isOverspeed) {
         if (!isOverspeed) return@LaunchedEffect
         val toneGen = try {
-            ToneGenerator(AudioManager.STREAM_ALARM, 90)
+            ToneGenerator(AudioManager.STREAM_ALARM, 95)
         } catch (_: Exception) {
             null
         }
         try {
             while (true) {
-                toneGen?.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 250)
-                delay(3000L)
+                // "띠-띠-띠-띡" (짧은 비프 3번 후 높은 비프 1번, 전체 주기 1초)
+                toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 70)
+                delay(120L)
+                toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 70)
+                delay(120L)
+                toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 70)
+                delay(120L)
+                toneGen?.startTone(ToneGenerator.TONE_PROP_ACK, 120)
+                delay(640L)
             }
         } finally {
             toneGen?.release()

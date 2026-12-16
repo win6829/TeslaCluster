@@ -139,12 +139,10 @@ class TunnelInertiaFilter {
         if (lastGpsTimeMs == 0L) return FilteredMotion(0f, 0f, false)
 
         val gapMs = nowMs - lastGpsTimeMs
-        // GPS가 1.5초 이상 끊겼고 직전 속도가 15km/h 이상이면 터널 관성 모드 작동
         if (gapMs > 1500L && lastValidSpeedKmh >= 15f) {
             val dtSec = ((nowMs - lastTickTimeMs) / 1000f).coerceIn(0f, 2f)
             lastTickTimeMs = nowMs
 
-            // 3초까지는 직전 속도 유지, 이후 서서히 감속
             val decaySec = ((gapMs - 3000L).coerceAtLeast(0L)) / 1000f
             val holdSpeedKmh = (lastValidSpeedKmh - decaySec * 1.5f).coerceAtLeast(0f)
             val estimatedDist = (holdSpeedKmh / 3.6f) * dtSec
@@ -181,9 +179,10 @@ enum class DbUpdateState { IDLE, UPDATING, SUCCESS, FAILED }
 
 class SpeedCameraManager(private val context: Context) {
     companion object {
-        // TODO: 나중에 네 GitHub Pages 주소로 변경해줘!
-        private const val VERSION_URL = "https://내아이디.github.io/camera-db/version.json"
-        private const val CAMERAS_URL = "https://내아이디.github.io/camera-db/cameras.json"
+        private const val VERSION_URL =
+            "https://raw.githubusercontent.com/win6829/TeslaCluster/main/app/src/main/assets/version.json"
+        private const val CAMERAS_URL =
+            "https://raw.githubusercontent.com/win6829/TeslaCluster/main/app/src/main/assets/cameras.json"
         private const val PREFS_NAME = "camera_db_prefs"
         private const val KEY_LAST_CHECK = "last_check_ms"
         private const val KEY_VERSION = "db_version"
@@ -456,13 +455,11 @@ fun TeslaClusterScreen() {
         }
     }
 
-    // 앱 시작 시 1일 1회 카메라 DB 자동 체크
     LaunchedEffect(Unit) {
         delay(1500L)
         cameraManager.initAndCheckUpdate(force = false)
     }
 
-    // 0.25초마다 터널 관성 주행 체크
     LaunchedEffect(hasLocationPermission, isTestDriving) {
         while (true) {
             delay(250L)
@@ -900,7 +897,6 @@ fun TeslaClusterScreen() {
             }
         }
 
-        // 차량 아이콘 ↔ 속도계 사이 빈 공간에 제한속도 표지판 표시
         SpeedLimitSignBadge(
             alert = effectiveCameraAlert,
             modifier = Modifier
@@ -984,7 +980,6 @@ fun TeslaClusterScreen() {
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // 카메라 DB 상태 & 수동 업데이트 버튼
                     CameraDbStatusBadge(
                         state = dbUpdateState,
                         chipBg = topChipBg,
@@ -1096,7 +1091,6 @@ fun TeslaClusterScreen() {
             }
         }
 
-        // 과속 시에만 붉은색 음영 깜빡임 + 경고음
         OverspeedWarningOverlay(isOverspeed = effectiveCameraAlert?.isOverspeed == true)
     }
 }

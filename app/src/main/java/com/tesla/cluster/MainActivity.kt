@@ -262,10 +262,13 @@ class SpeedCameraManager(private val context: Context) {
             val obj = arr.getJSONObject(i)
             val limit = obj.optInt("limit", 0)
             if (limit <= 0) continue
+            val lat = obj.optDouble("lat", Double.NaN)
+            val lon = obj.optDouble("lon", Double.NaN)
+            if (lat.isNaN() || lon.isNaN()) continue
             result.add(
                 SpeedCamera(
-                    lat = obj.getDouble("lat"),
-                    lon = obj.getDouble("lon"),
+                    lat = lat,
+                    lon = lon,
                     limitKmh = limit,
                     type = obj.optString("type", "과속"),
                     roadType = obj.optString("roadType", ""),
@@ -282,7 +285,8 @@ class SpeedCameraManager(private val context: Context) {
         if (diff > 180f) diff = 360f - diff
         return diff
     }
-fun findNearestAheadCamera(
+
+    fun findNearestAheadCamera(
         currentLoc: Location,
         currentSpeedKmh: Float,
         currentRoadName: String = ""
@@ -329,28 +333,6 @@ fun findNearestAheadCamera(
                     val maxAxisDiff = if (cam.isHighway) 65f else 75f
                     if (axisDiff > maxAxisDiff) continue
                 }
-            }
-
-            if (dist < bestDist) {
-                bestDist = dist
-                bestCam = cam
-            }
-        }
-
-        val target = bestCam ?: return null
-        return ActiveCameraAlert(
-            camera = target,
-            distanceMeters = bestDist.toInt(),
-            isOverspeed = currentSpeedKmh > target.limitKmh
-        )
-    }
-
-            // 2) 현재 주행 도로명과 카메라 도로노선명 모두 확인될 때 서로 다른 도로면 제외
-            val normCamRoad = cam.roadName.replace(" ", "")
-            if (normCurrentRoad.isNotEmpty() && normCamRoad.isNotEmpty()) {
-                val isSameRoad = normCurrentRoad.contains(normCamRoad) ||
-                    normCamRoad.contains(normCurrentRoad)
-                if (!isSameRoad) continue
             }
 
             if (dist < bestDist) {

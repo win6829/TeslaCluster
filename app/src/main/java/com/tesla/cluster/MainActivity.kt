@@ -282,8 +282,7 @@ class SpeedCameraManager(private val context: Context) {
         if (diff > 180f) diff = 360f - diff
         return diff
     }
-
-    fun findNearestAheadCamera(
+fun findNearestAheadCamera(
         currentLoc: Location,
         currentSpeedKmh: Float,
         currentRoadName: String = ""
@@ -291,17 +290,15 @@ class SpeedCameraManager(private val context: Context) {
         if (cameras.isEmpty()) return null
 
         val myBearing = if (currentLoc.hasBearing()) ((currentLoc.bearing % 360f) + 360f) % 360f else -1f
-        val normCurrentRoad = currentRoadName.replace(" ", "")
         val results = FloatArray(2)
         var bestCam: SpeedCamera? = null
         var bestDist = Float.MAX_VALUE
 
         for (cam in cameras) {
-            if (abs(cam.lat - currentLoc.latitude) > 0.012 ||
-                abs(cam.lon - currentLoc.longitude) > 0.015
+            if (abs(cam.lat - currentLoc.latitude) > 0.015 ||
+                abs(cam.lon - currentLoc.longitude) > 0.020
             ) continue
 
-            // 도로 등급별 안내 거리: 고속도로 1000m, 국도/자동차전용도로/일반도로 500m
             val maxAlertDist = if (cam.isHighway) 1000f else 500f
 
             Location.distanceBetween(
@@ -310,33 +307,43 @@ class SpeedCameraManager(private val context: Context) {
                 results
             )
             val dist = results[0]
-            if (dist > maxAlertDist || dist < 15f) continue
+            if (dist > maxAlertDist || dist < 10f) continue
 
-            // 1) 직선 주행 코스 필터 + 도로 링크 방위각(linkBearing) 필터
             if (myBearing >= 0f && currentSpeedKmh > 5f) {
                 val bearingToCam = ((results[1] % 360f) + 360f) % 360f
                 val headingToCamDiff = angularDiffDeg(myBearing, bearingToCam)
 
-                val maxAngleDeg = if (cam.isHighway) 18f else 14f
+                val maxAngleDeg = if (cam.isHighway) 30f else 25f
                 if (headingToCamDiff > maxAngleDeg) continue
 
-                // 내 직진 연장선에서 좌우로 벗어난 거리(m) 계산 -> 옆 도로(좌/우회전 도로) 카메라 차단
                 val crossTrackMeters = dist * sin(Math.toRadians(headingToCamDiff.toDouble())).toFloat()
-                val maxCrossTrackMeters = if (cam.isHighway) 65f else 35f
+                val maxCrossTrackMeters = if (cam.isHighway) 90f else 60f
                 if (crossTrackMeters > maxCrossTrackMeters) continue
 
-                // 도로 링크 방위각(0~360°)과 내 진행 방향 축(정방향 또는 역방향 180°) 정렬 여부 확인
                 if (cam.linkBearing in 0.0..360.0) {
                     val lkBear = cam.linkBearing.toFloat()
                     val forwardDiff = angularDiffDeg(myBearing, lkBear)
                     val reverseDiff = angularDiffDeg(myBearing, (lkBear + 180f) % 360f)
                     val axisDiff = min(forwardDiff, reverseDiff)
 
-                    // 고속도로/분리도로는 내 진행 방향과 링크 방향이 크게 엇갈리면 옆길/램프로 간주
-                    val maxAxisDiff = if (cam.isHighway) 35f else 45f
+                    val maxAxisDiff = if (cam.isHighway) 65f else 75f
                     if (axisDiff > maxAxisDiff) continue
                 }
             }
+
+            if (dist < bestDist) {
+                bestDist = dist
+                bestCam = cam
+            }
+        }
+
+        val target = bestCam ?: return null
+        return ActiveCameraAlert(
+            camera = target,
+            distanceMeters = bestDist.toInt(),
+            isOverspeed = currentSpeedKmh > target.limitKmh
+        )
+    }
 
             // 2) 현재 주행 도로명과 카메라 도로노선명 모두 확인될 때 서로 다른 도로면 제외
             val normCamRoad = cam.roadName.replace(" ", "")

@@ -160,7 +160,7 @@ class TunnelInertiaFilter {
 }
 
 // ==========================================
-// 2. 공공데이터 과속카메라 매니저 (링크 방위각 + 직선코스 필터 + 고속도로 1km / 국도·전용도로 500m)
+// 2. 공공데이터 과속카메라 매니저 (정밀 필터 + 속도 기반 오탐 차단)
 // ==========================================
 data class SpeedCamera(
     val lat: Double,
@@ -255,6 +255,13 @@ class SpeedCameraManager(private val context: Context) {
         }
     }
 
+    private fun isSpeedEnforcementType(type: String): Boolean {
+        val t = type.trim()
+        return t == "1" || t == "2" || t == "3" ||
+            t == "01" || t == "02" || t == "03" ||
+            t.contains("과속") || t.contains("신호") || t.contains("구간")
+    }
+
     private fun parseCameras(jsonText: String): List<SpeedCamera> {
         val arr = JSONArray(jsonText)
         val result = ArrayList<SpeedCamera>(arr.length())
@@ -262,6 +269,10 @@ class SpeedCameraManager(private val context: Context) {
             val obj = arr.getJSONObject(i)
             val limit = obj.optInt("limit", 0)
             if (limit <= 0) continue
+
+            val type = obj.optString("type", "과속")
+            if (!isSpeedEnforcementType(type)) continue
+
             val lat = obj.optDouble("lat", Double.NaN)
             val lon = obj.optDouble("lon", Double.NaN)
             if (lat.isNaN() || lon.isNaN()) continue
@@ -270,7 +281,7 @@ class SpeedCameraManager(private val context: Context) {
                     lat = lat,
                     lon = lon,
                     limitKmh = limit,
-                    type = obj.optString("type", "과속"),
+                    type = type,
                     roadType = obj.optString("roadType", ""),
                     roadName = obj.optString("roadName", ""),
                     linkBearing = obj.optDouble("linkBearing", -1.0)
@@ -299,9 +310,12 @@ class SpeedCameraManager(private val context: Context) {
         var bestDist = Float.MAX_VALUE
 
         for (cam in cameras) {
-            if (abs(cam.lat - currentLoc.latitude) > 0.015 ||
-                abs(cam.lon - currentLoc.longitude) > 0.020
+            if (abs(cam.lat - currentLoc.latitude) > 0.012 ||
+                abs(cam.lon - currentLoc.longitude) > 0.015
             ) continue
+
+            // 고속 주행(고속도로/자동차전용도로) 중 하부/측도 저속(30~50km/h) 카메라 오탐 차단
+            if (currentSpeedKmh >= 75f && cam.limitKmh <= 50) continue
 
             val maxAlertDist = if (cam.isHighway) 1000f else 500f
 
@@ -317,20 +331,26 @@ class SpeedCameraManager(private val context: Context) {
                 val bearingToCam = ((results[1] % 360f) + 360f) % 360f
                 val headingToCamDiff = angularDiffDeg(myBearing, bearingToCam)
 
-                val maxAngleDeg = if (cam.isHighway) 30f else 25f
+                // 전방 시야각 제한
+                val maxAngleDeg = if (cam.isHighway) 18f else 15f
                 if (headingToCamDiff > maxAngleDeg) continue
 
+                // 횡방향 이격거리(옆길/측도 차단)
                 val crossTrackMeters = dist * sin(Math.toRadians(headingToCamDiff.toDouble())).toFloat()
-                val maxCrossTrackMeters = if (cam.isHighway) 90f else 60f
+                val maxCrossTrackMeters = if (cam.isHighway) 35f else 22f
                 if (crossTrackMeters > maxCrossTrackMeters) continue
 
+                // 60km 간선도로 주행 중 옆 골목 스쿨존(30km/h) 카메라 차단 (정면 10m 이내만 허용)
+                if (currentSpeedKmh >= 55f && cam.limitKmh <= 30 && crossTrackMeters > 10f) continue
+
+                // 도로 링크 방위각 축 정렬 확인
                 if (cam.linkBearing in 0.0..360.0) {
                     val lkBear = cam.linkBearing.toFloat()
                     val forwardDiff = angularDiffDeg(myBearing, lkBear)
                     val reverseDiff = angularDiffDeg(myBearing, (lkBear + 180f) % 360f)
                     val axisDiff = min(forwardDiff, reverseDiff)
 
-                    val maxAxisDiff = if (cam.isHighway) 65f else 75f
+                    val maxAxisDiff = if (cam.isHighway) 25f else 30f
                     if (axisDiff > maxAxisDiff) continue
                 }
             }

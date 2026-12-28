@@ -76,7 +76,12 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.*
-
+import androidx.compose.ui.viewinterop.AndroidView
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
 enum class WeatherType(val label: String, val dayIcon: String, val nightIcon: String) {
     CLEAR("맑음", "☀️", "🌕"),
     CLOUDY("구름", "☁️", "☁️"),
@@ -2369,4 +2374,37 @@ fun WeatherPrecipitationOverlay(
             }
         }
     }
+}
+@Composable
+fun MapLibreMapView(
+    lat: Double,
+    lng: Double,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val mapView = remember {
+        MapLibre.getInstance(context)
+        MapView(context).apply {
+            onCreate(Bundle())
+            getMapAsync { map ->
+                map.setStyle(Style.Builder().fromUri("https://demotiles.maplibre.org/style.json"))
+                map.cameraPosition = CameraPosition.Builder()
+                    .target(LatLng(lat, lng))
+                    .zoom(14.0)
+                    .build()
+            }
+        }
+    }
+
+    DisposableEffect(mapView) {
+        mapView.onStart()
+        mapView.onResume()
+        onDispose {
+            mapView.onPause()
+            mapView.onStop()
+            mapView.onDestroy()
+        }
+    }
+
+    AndroidView(factory = { mapView }, modifier = modifier)
 }

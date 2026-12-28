@@ -11,6 +11,7 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
     steps:
       - uses: actions/checkout@v4
 
@@ -27,6 +28,8 @@ jobs:
           echo "android.useAndroidX=true" > gradle.properties
           echo "org.gradle.caching=false" >> gradle.properties
           echo "org.gradle.configuration-cache=false" >> gradle.properties
+          echo "org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" >> gradle.properties
+          echo "org.gradle.parallel=false" >> gradle.properties
           yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null 2>&1 || true
           curl -sSL https://services.gradle.org/distributions/gradle-8.5-bin.zip -o gradle.zip
           unzip -q gradle.zip -d "$HOME/gradle"

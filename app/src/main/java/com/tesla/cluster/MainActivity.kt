@@ -969,69 +969,154 @@ fun TeslaClusterScreen() {
             ClusterTheme.MAP_SPLIT -> {
                 val mapLat = lastLocation?.latitude ?: 37.5665
                 val mapLng = lastLocation?.longitude ?: 126.9780
+                val deepBg = Color(0xFF030811)
 
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF040A12))
-                        .padding(top = 48.dp, bottom = 28.dp, start = 16.dp, end = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFF081829), deepBg),
+                                center = Offset(0.35f, 0.5f),
+                                radius = 1400f
+                            )
+                        )
                 ) {
+                    // 1. 우측 지도 (풀블리드 배치 + 경계 페더링 블러 마스크)
                     Box(
                         modifier = Modifier
-                            .weight(0.32f)
-                            .fillMaxHeight(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        GradientSpeedometer240(
-                            speed = smoothSpeedKmh,
-                            displayedSpeedInt = displayedSpeedInt,
-                            maxSpeed = 240f,
-                            isDay = activeIsDay,
-                            isTestDriving = isTestDriving,
-                            onClickSpeedometer = toggleTestDrive,
-                            modifier = Modifier.size(250.dp)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(0.28f)
-                            .fillMaxHeight(),
-                        contentAlignment = Alignment.BottomCenter
-                    ) {
-                        NeonHighwayRoadCanvas(
-                            roadOffset = roadScrollPhase,
-                            isDay = activeIsDay,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .fillMaxHeight(0.65f)
-                        )
-                        Image(
-                            painter = painterResource(id = R.drawable.car_model3),
-                            contentDescription = "Tesla Model 3",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .padding(bottom = 16.dp)
-                                .size(width = 160.dp, height = 96.dp)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) { toggleTheme() }
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(0.40f)
+                            .align(Alignment.CenterEnd)
+                            .fillMaxWidth(0.46f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(16.dp))
-                            .border(1.dp, Color(0x5522D3EE), RoundedCornerShape(16.dp))
                     ) {
                         MapLibreMapView(
                             lat = mapLat,
                             lng = mapLng,
                             modifier = Modifier.fillMaxSize()
+                        )
+
+                        // 지도 색감 통일용 딥시안 틴트
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF041524).copy(alpha = 0.24f))
+                        )
+
+                        // 좌측 경계 부드러운 블러/페더링 (중앙 도로와 자연스럽게 융합)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .fillMaxHeight()
+                                .width(110.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        0.0f to deepBg,
+                                        0.35f to deepBg.copy(alpha = 0.82f),
+                                        0.72f to deepBg.copy(alpha = 0.30f),
+                                        1.0f to Color.Transparent
+                                    )
+                                )
+                        )
+
+                        // 상단·하단 경계 페더링 (상단 상태바 & 하단 주소 가독성 확보)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(68.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(deepBg.copy(alpha = 0.92f), Color.Transparent)
+                                    )
+                                )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Transparent, deepBg.copy(alpha = 0.92f))
+                                    )
+                                )
+                        )
+                    }
+
+                    // 2. 중앙: 네온 차선 + 레이더 파동 + 차량 뷰 (경계선 없음)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .offset(x = (-32).dp)
+                            .fillMaxWidth(0.36f)
+                            .fillMaxHeight(0.68f),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        MapSplitCenterRoadAndRadar(
+                            roadOffset = roadScrollPhase,
+                            elapsedSec = elapsedSec,
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .padding(bottom = 34.dp)
+                                .size(width = 168.dp, height = 96.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { toggleTheme() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawOval(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent),
+                                        center = Offset(size.width / 2f, size.height * 0.86f),
+                                        radius = size.width * 0.52f
+                                    ),
+                                    topLeft = Offset(size.width * 0.06f, size.height * 0.70f),
+                                    size = Size(size.width * 0.88f, size.height * 0.28f)
+                                )
+                            }
+                            Image(
+                                painter = painterResource(id = R.drawable.car_model3),
+                                contentDescription = "Tesla Model 3",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+
+                    // 3. 좌측: 은은한 시안 글로우 + 다크 고정 속도계
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 18.dp, top = 16.dp)
+                            .size(278.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFF00D4FF).copy(alpha = 0.16f),
+                                        Color(0xFF0077E6).copy(alpha = 0.05f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(size.width / 2f, size.height / 2f),
+                                    radius = size.minDimension * 0.54f
+                                )
+                            )
+                        }
+                        GradientSpeedometer240(
+                            speed = smoothSpeedKmh,
+                            displayedSpeedInt = displayedSpeedInt,
+                            maxSpeed = 240f,
+                            isDay = false,
+                            isTestDriving = isTestDriving,
+                            onClickSpeedometer = toggleTestDrive,
+                            modifier = Modifier.size(264.dp)
                         )
                     }
                 }
@@ -2450,6 +2535,105 @@ fun WeatherPrecipitationOverlay(
 }
 
 @Composable
+fun MapSplitCenterRoadAndRadar(
+    roadOffset: Float,
+    elapsedSec: Float,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val horizonY = h * 0.22f
+        val centerX = w / 2f
+
+        // 지평선 은은한 시안 오로라 글로우
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF22D3EE).copy(alpha = 0.18f),
+                    Color(0xFF0284C7).copy(alpha = 0.06f),
+                    Color.Transparent
+                ),
+                center = Offset(centerX, horizonY + h * 0.12f),
+                radius = w * 0.52f
+            ),
+            topLeft = Offset(0f, horizonY - h * 0.10f),
+            size = Size(w, h * 0.45f)
+        )
+
+        // 외곽 레일 (부드럽게 페이드)
+        val railBrush = Brush.verticalGradient(
+            colors = listOf(Color.Transparent, Color(0xFF22D3EE).copy(alpha = 0.55f), Color(0xFF0EA5E9).copy(alpha = 0.20f)),
+            startY = horizonY,
+            endY = h
+        )
+        drawLine(railBrush, Offset(centerX - 18f, horizonY), Offset(w * 0.08f, h), strokeWidth = 2.2.dp.toPx())
+        drawLine(railBrush, Offset(centerX + 18f, horizonY), Offset(w * 0.92f, h), strokeWidth = 2.2.dp.toPx())
+
+        // 중앙 점선 차선
+        val dashCount = 6
+        for (i in 0 until dashCount) {
+            val tStartRaw = (i.toFloat() / dashCount + roadOffset) % 1f
+            val tEndRaw = (tStartRaw + 0.075f).coerceAtMost(1f)
+            val t1 = tStartRaw * tStartRaw
+            val t2 = tEndRaw * tEndRaw
+
+            val y1 = horizonY + t1 * (h - horizonY)
+            val y2 = horizonY + t2 * (h - horizonY)
+            val leftX1 = centerX - (10f + t1 * w * 0.19f)
+            val leftX2 = centerX - (10f + t2 * w * 0.19f)
+            val rightX1 = centerX + (10f + t1 * w * 0.19f)
+            val rightX2 = centerX + (10f + t2 * w * 0.19f)
+
+            val alpha = (t1 * 0.85f).coerceIn(0.08f, 0.78f)
+            val strokeW = (1.5f + t1 * 3.8f).dp.toPx()
+            drawLine(
+                color = Color(0xFF38BDF8).copy(alpha = alpha),
+                start = Offset(leftX1, y1),
+                end = Offset(leftX2, y2),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = Color(0xFF38BDF8).copy(alpha = alpha),
+                start = Offset(rightX1, y1),
+                end = Offset(rightX2, y2),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+        }
+
+        // 차량 주변 좌·우 레이더 파동
+        val carCenter = Offset(centerX, h - 78.dp.toPx())
+        val pulsePhase = (elapsedSec * 0.65f) % 1f
+        for (ring in 0..2) {
+            val p = (pulsePhase + ring / 3f) % 1f
+            val r = (46.dp.toPx() + p * 66.dp.toPx())
+            val alpha = ((1f - p) * 0.42f).coerceIn(0f, 0.42f)
+
+            drawArc(
+                color = Color(0xFF22D3EE).copy(alpha = alpha),
+                startAngle = 152f,
+                sweepAngle = 56f,
+                useCenter = false,
+                topLeft = Offset(carCenter.x - r, carCenter.y - r * 0.55f),
+                size = Size(r * 2f, r * 1.10f),
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = Color(0xFF22D3EE).copy(alpha = alpha),
+                startAngle = -28f,
+                sweepAngle = 56f,
+                useCenter = false,
+                topLeft = Offset(carCenter.x - r, carCenter.y - r * 0.55f),
+                size = Size(r * 2f, r * 1.10f),
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+@Composable
 fun MapLibreMapView(
     lat: Double,
     lng: Double,
@@ -2461,10 +2645,11 @@ fun MapLibreMapView(
         MapView(context).apply {
             onCreate(Bundle())
             getMapAsync { map ->
-                map.setStyle(Style.Builder().fromUri("https://demotiles.maplibre.org/style.json"))
+                map.setStyle(Style.Builder().fromUri("https://tiles.openfreemap.org/styles/dark"))
                 map.cameraPosition = CameraPosition.Builder()
                     .target(LatLng(lat, lng))
-                    .zoom(14.0)
+                    .zoom(14.5)
+                    .tilt(35.0)
                     .build()
             }
         }
@@ -2474,7 +2659,8 @@ fun MapLibreMapView(
         mapView.getMapAsync { map ->
             map.cameraPosition = CameraPosition.Builder()
                 .target(LatLng(lat, lng))
-                .zoom(14.0)
+                .zoom(14.5)
+                .tilt(35.0)
                 .build()
         }
     }

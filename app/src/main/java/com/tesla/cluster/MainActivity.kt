@@ -982,7 +982,7 @@ fun TeslaClusterScreen() {
                             )
                         )
                 ) {
-                    // 1. 우측 지도 (풀블리드 배치 + 경계 페더링 블러 마스크)
+                 // 1. 우측 지도 (틴트 제거, 경계 블러만 유지)
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
@@ -995,38 +995,31 @@ fun TeslaClusterScreen() {
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        // 지도 색감 통일용 딥시안 틴트
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFF041524).copy(alpha = 0.24f))
-                        )
-
-                        // 좌측 경계 부드러운 블러/페더링 (중앙 도로와 자연스럽게 융합)
+                        // 좌측 경계 부드러운 블러/페더링 (폭 72.dp로 축소)
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
                                 .fillMaxHeight()
-                                .width(110.dp)
+                                .width(72.dp)
                                 .background(
                                     Brush.horizontalGradient(
                                         0.0f to deepBg,
-                                        0.35f to deepBg.copy(alpha = 0.82f),
-                                        0.72f to deepBg.copy(alpha = 0.30f),
+                                        0.35f to deepBg.copy(alpha = 0.78f),
+                                        0.72f to deepBg.copy(alpha = 0.25f),
                                         1.0f to Color.Transparent
                                     )
                                 )
                         )
 
-                        // 상단·하단 경계 페더링 (상단 상태바 & 하단 주소 가독성 확보)
+                        // 상단·하단 경계 페더링
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
-                                .height(68.dp)
+                                .height(56.dp)
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(deepBg.copy(alpha = 0.92f), Color.Transparent)
+                                        listOf(deepBg.copy(alpha = 0.85f), Color.Transparent)
                                     )
                                 )
                         )
@@ -1034,10 +1027,10 @@ fun TeslaClusterScreen() {
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .height(40.dp)
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Transparent, deepBg.copy(alpha = 0.92f))
+                                        listOf(Color.Transparent, deepBg.copy(alpha = 0.85f))
                                     )
                                 )
                         )
@@ -2633,6 +2626,7 @@ fun MapSplitCenterRoadAndRadar(
     }
 }
 
+
 @Composable
 fun MapLibreMapView(
     lat: Double,
@@ -2645,7 +2639,8 @@ fun MapLibreMapView(
         MapView(context).apply {
             onCreate(Bundle())
             getMapAsync { map ->
-                map.setStyle(Style.Builder().fromUri("https://tiles.openfreemap.org/styles/dark"))
+                // 기존 openfreemap 줄 지우고 여기 교체!
+                map.setStyle(Style.Builder().fromUri("https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"))
                 map.cameraPosition = CameraPosition.Builder()
                     .target(LatLng(lat, lng))
                     .zoom(14.5)

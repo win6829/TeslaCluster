@@ -969,6 +969,10 @@ fun TeslaClusterScreen() {
             ClusterTheme.MAP_SPLIT -> {
                 val mapLat = lastLocation?.latitude ?: 37.5665
                 val mapLng = lastLocation?.longitude ?: 126.9780
+                var lastMapBearing by remember { mutableDoubleStateOf(0.0) }
+                if (lastLocation?.hasBearing() == true && smoothSpeedKmh > 3f) {
+                    lastMapBearing = lastLocation!!.bearing.toDouble()
+                }
                 val deepBg = Color(0xFF030811)
 
                 Box(
@@ -982,7 +986,7 @@ fun TeslaClusterScreen() {
                             )
                         )
                 ) {
-                 // 1. 우측 지도 (틴트 제거, 경계 블러만 유지)
+                    // 1. 우측 지도 (헤딩업 + 중앙 자동차 마커 + 경계 페더링)
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
@@ -992,10 +996,18 @@ fun TeslaClusterScreen() {
                         MapLibreMapView(
                             lat = mapLat,
                             lng = mapLng,
+                            bearing = lastMapBearing,
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        // 좌측 경계 부드러운 블러/페더링 (폭 72.dp로 축소)
+                        // 내 위치 자동차 마커 (정중앙 고정)
+                        MapCarLocationMarker(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(44.dp)
+                        )
+
+                        // 좌측 경계 부드러운 블러/페더링
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
@@ -2626,11 +2638,102 @@ fun MapSplitCenterRoadAndRadar(
     }
 }
 
+@Composable
+fun MapCarLocationMarker(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h / 2f
+
+        // 전방 헤드라이트 빔 (위쪽 방향)
+        val beamPath = Path().apply {
+            moveTo(cx - w * 0.14f, cy - h * 0.24f)
+            lineTo(cx - w * 0.34f, 0f)
+            lineTo(cx + w * 0.34f, 0f)
+            lineTo(cx + w * 0.14f, cy - h * 0.24f)
+            close()
+        }
+        drawPath(
+            path = beamPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(Color.Transparent, Color(0xFF22D3EE).copy(alpha = 0.42f)),
+                startY = 0f,
+                endY = cy - h * 0.18f
+            )
+        )
+
+        // 차량 하부 시안 네온 글로우
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF22D3EE).copy(alpha = 0.45f), Color.Transparent),
+                center = Offset(cx, cy + h * 0.04f),
+                radius = w * 0.44f
+            ),
+            radius = w * 0.44f,
+            center = Offset(cx, cy + h * 0.04f)
+        )
+
+        // 차체 (탑뷰 세단 실루엣)
+        val bodyW = w * 0.34f
+        val bodyH = h * 0.56f
+        val bodyLeft = cx - bodyW / 2f
+        val bodyTop = cy - bodyH / 2f + h * 0.04f
+
+        drawRoundRect(
+            color = Color(0xFFE2E8F0),
+            topLeft = Offset(bodyLeft, bodyTop),
+            size = Size(bodyW, bodyH),
+            cornerRadius = CornerRadius(bodyW * 0.42f, bodyW * 0.42f)
+        )
+
+        // 차체 시안 테두리
+        drawRoundRect(
+            color = Color(0xFF22D3EE),
+            topLeft = Offset(bodyLeft, bodyTop),
+            size = Size(bodyW, bodyH),
+            cornerRadius = CornerRadius(bodyW * 0.42f, bodyW * 0.42f),
+            style = Stroke(width = 1.4.dp.toPx())
+        )
+
+        // 전면 유리 + 루프 글라스
+        val glassW = bodyW * 0.72f
+        val glassH = bodyH * 0.52f
+        drawRoundRect(
+            color = Color(0xFF0F172A),
+            topLeft = Offset(cx - glassW / 2f, bodyTop + bodyH * 0.22f),
+            size = Size(glassW, glassH),
+            cornerRadius = CornerRadius(glassW * 0.35f, glassW * 0.35f)
+        )
+
+        // 헤드라이트 2개 (전방)
+        drawCircle(
+            color = Color(0xFF67E8F9),
+            radius = 1.8.dp.toPx(),
+            center = Offset(bodyLeft + bodyW * 0.22f, bodyTop + bodyH * 0.08f)
+        )
+        drawCircle(
+            color = Color(0xFF67E8F9),
+            radius = 1.8.dp.toPx(),
+            center = Offset(bodyLeft + bodyW * 0.78f, bodyTop + bodyH * 0.08f)
+        )
+
+        // 테일램프 (후방 레드 포인트)
+        drawLine(
+            color = Color(0xFFFF3B5C),
+            start = Offset(bodyLeft + bodyW * 0.18f, bodyTop + bodyH * 0.93f),
+            end = Offset(bodyLeft + bodyW * 0.82f, bodyTop + bodyH * 0.93f),
+            strokeWidth = 2.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+    }
+}
 
 @Composable
 fun MapLibreMapView(
     lat: Double,
     lng: Double,
+    bearing: Double = 0.0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2639,23 +2742,24 @@ fun MapLibreMapView(
         MapView(context).apply {
             onCreate(Bundle())
             getMapAsync { map ->
-                // 기존 openfreemap 줄 지우고 여기 교체!
                 map.setStyle(Style.Builder().fromUri("https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"))
                 map.cameraPosition = CameraPosition.Builder()
                     .target(LatLng(lat, lng))
-                    .zoom(14.5)
+                    .zoom(15.0)
                     .tilt(35.0)
+                    .bearing(bearing)
                     .build()
             }
         }
     }
 
-    LaunchedEffect(lat, lng) {
+    LaunchedEffect(lat, lng, bearing) {
         mapView.getMapAsync { map ->
             map.cameraPosition = CameraPosition.Builder()
                 .target(LatLng(lat, lng))
-                .zoom(14.5)
+                .zoom(15.0)
                 .tilt(35.0)
+                .bearing(bearing)
                 .build()
         }
     }

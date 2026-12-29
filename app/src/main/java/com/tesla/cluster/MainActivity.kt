@@ -777,12 +777,12 @@ fun TeslaClusterScreen() {
         }
     }
 
-    val isIoniqDayLight = (currentTheme == ClusterTheme.NEON_IONIQ && activeIsDay)
+    val isLightDayTheme = (currentTheme == ClusterTheme.NEON_IONIQ || currentTheme == ClusterTheme.MAP_SPLIT) && activeIsDay
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isIoniqDayLight) Color(0xFFF3F6FA) else Color(0xFF000000))
+            .background(if (isLightDayTheme) Color(0xFFF3F6FA) else Color(0xFF000000))
     ) {
         when (currentTheme) {
             ClusterTheme.NEON_IONIQ -> {
@@ -973,20 +973,28 @@ fun TeslaClusterScreen() {
                 if (lastLocation?.hasBearing() == true && smoothSpeedKmh > 3f) {
                     lastMapBearing = lastLocation!!.bearing.toDouble()
                 }
-                val deepBg = Color(0xFF030811)
+
+                val mapSplitBg by animateColorAsState(
+                    targetValue = if (activeIsDay) Color(0xFFEEF4FA) else Color(0xFF030811),
+                    animationSpec = tween(450), label = "ms_bg"
+                )
+                val mapSplitGlow by animateColorAsState(
+                    targetValue = if (activeIsDay) Color(0xFFDCEAFB) else Color(0xFF081829),
+                    animationSpec = tween(450), label = "ms_glow"
+                )
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.radialGradient(
-                                colors = listOf(Color(0xFF081829), deepBg),
+                                colors = listOf(mapSplitGlow, mapSplitBg),
                                 center = Offset(0.35f, 0.5f),
                                 radius = 1400f
                             )
                         )
                 ) {
-                    // 1. 우측 지도 (헤딩업 + 중앙 자동차 마커 + 경계 페더링)
+                    // 1. 우측 지도 (낮: 밝은 Voyager / 밤: Dark Matter + 야간 밝기 보정)
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
@@ -997,11 +1005,22 @@ fun TeslaClusterScreen() {
                             lat = mapLat,
                             lng = mapLng,
                             bearing = lastMapBearing,
+                            isDay = activeIsDay,
                             modifier = Modifier.fillMaxSize()
                         )
 
+                        // 밤 모드일 때 다크 지도를 살짝 밝게 끌어올리는 리프트 레이어
+                        if (!activeIsDay) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0xFFCBD5E1).copy(alpha = 0.09f))
+                            )
+                        }
+
                         // 내 위치 자동차 마커 (정중앙 고정)
                         MapCarLocationMarker(
+                            isDay = activeIsDay,
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .size(44.dp)
@@ -1015,9 +1034,9 @@ fun TeslaClusterScreen() {
                                 .width(72.dp)
                                 .background(
                                     Brush.horizontalGradient(
-                                        0.0f to deepBg,
-                                        0.35f to deepBg.copy(alpha = 0.78f),
-                                        0.72f to deepBg.copy(alpha = 0.25f),
+                                        0.0f to mapSplitBg,
+                                        0.35f to mapSplitBg.copy(alpha = 0.78f),
+                                        0.72f to mapSplitBg.copy(alpha = 0.25f),
                                         1.0f to Color.Transparent
                                     )
                                 )
@@ -1031,7 +1050,7 @@ fun TeslaClusterScreen() {
                                 .height(56.dp)
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(deepBg.copy(alpha = 0.85f), Color.Transparent)
+                                        listOf(mapSplitBg.copy(alpha = 0.85f), Color.Transparent)
                                     )
                                 )
                         )
@@ -1042,13 +1061,13 @@ fun TeslaClusterScreen() {
                                 .height(40.dp)
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Transparent, deepBg.copy(alpha = 0.85f))
+                                        listOf(Color.Transparent, mapSplitBg.copy(alpha = 0.85f))
                                     )
                                 )
                         )
                     }
 
-                    // 2. 중앙: 네온 차선 + 레이더 파동 + 차량 뷰 (경계선 없음)
+                    // 2. 중앙: 네온 차선 + 레이더 파동 + 차량 뷰 (낮/밤 연동)
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -1060,6 +1079,7 @@ fun TeslaClusterScreen() {
                         MapSplitCenterRoadAndRadar(
                             roadOffset = roadScrollPhase,
                             elapsedSec = elapsedSec,
+                            isDay = activeIsDay,
                             modifier = Modifier.fillMaxSize()
                         )
 
@@ -1076,7 +1096,10 @@ fun TeslaClusterScreen() {
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 drawOval(
                                     brush = Brush.radialGradient(
-                                        colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent),
+                                        colors = listOf(
+                                            Color.Black.copy(alpha = if (activeIsDay) 0.35f else 0.85f),
+                                            Color.Transparent
+                                        ),
                                         center = Offset(size.width / 2f, size.height * 0.86f),
                                         radius = size.width * 0.52f
                                     ),
@@ -1093,7 +1116,7 @@ fun TeslaClusterScreen() {
                         }
                     }
 
-                    // 3. 좌측: 은은한 시안 글로우 + 다크 고정 속도계
+                    // 3. 좌측: 은은한 글로우 + 낮/밤 연동 속도계
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
@@ -1104,11 +1127,19 @@ fun TeslaClusterScreen() {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             drawCircle(
                                 brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        Color(0xFF00D4FF).copy(alpha = 0.16f),
-                                        Color(0xFF0077E6).copy(alpha = 0.05f),
-                                        Color.Transparent
-                                    ),
+                                    colors = if (activeIsDay) {
+                                        listOf(
+                                            Color(0xFF0284C7).copy(alpha = 0.12f),
+                                            Color(0xFF38BDF8).copy(alpha = 0.04f),
+                                            Color.Transparent
+                                        )
+                                    } else {
+                                        listOf(
+                                            Color(0xFF00D4FF).copy(alpha = 0.16f),
+                                            Color(0xFF0077E6).copy(alpha = 0.05f),
+                                            Color.Transparent
+                                        )
+                                    },
                                     center = Offset(size.width / 2f, size.height / 2f),
                                     radius = size.minDimension * 0.54f
                                 )
@@ -1118,7 +1149,7 @@ fun TeslaClusterScreen() {
                             speed = smoothSpeedKmh,
                             displayedSpeedInt = displayedSpeedInt,
                             maxSpeed = 240f,
-                            isDay = false,
+                            isDay = activeIsDay,
                             isTestDriving = isTestDriving,
                             onClickSpeedometer = toggleTestDrive,
                             modifier = Modifier.size(264.dp)
@@ -1147,27 +1178,27 @@ fun TeslaClusterScreen() {
         val isXmas = currentTheme == ClusterTheme.CHRISTMAS
         val topPrimaryText = when {
             isXmas -> if (activeIsDay) Color(0xFF3B0712) else Color(0xFFFFF1F2)
-            isIoniqDayLight -> Color(0xFF161A20)
+            isLightDayTheme -> Color(0xFF161A20)
             else -> Color.White
         }
         val topAccentText = when {
             isXmas -> if (activeIsDay) Color(0xFFBE123C) else Color(0xFFFDE047)
-            isIoniqDayLight -> Color(0xFF0284C7)
+            isLightDayTheme -> Color(0xFF0284C7)
             else -> Color(0xFF22D3EE)
         }
         val topChipBg = when {
             isXmas -> if (activeIsDay) Color(0xE6FFF1F2) else Color(0xB3450A14)
-            isIoniqDayLight -> Color(0xD9FFFFFF)
+            isLightDayTheme -> Color(0xD9FFFFFF)
             else -> Color(0x990F172A)
         }
         val topChipBorder = when {
             isXmas -> if (activeIsDay) Color(0x66E11D48) else Color(0x66FB7185)
-            isIoniqDayLight -> Color(0x550284C7)
+            isLightDayTheme -> Color(0x550284C7)
             else -> Color(0x5538BDF8)
         }
         val addressTextColor = when {
             isXmas -> if (activeIsDay) Color(0xFF881337) else Color(0xFFFECDD3)
-            isIoniqDayLight -> Color(0xFF475569)
+            isLightDayTheme -> Color(0xFF475569)
             else -> Color(0xFF94A3B8)
         }
 
@@ -1200,7 +1231,7 @@ fun TeslaClusterScreen() {
                     val batColor = when {
                         isCharging -> if (isXmas) Color(0xFF4ADE80) else topAccentText
                         batteryPct <= 20 -> Color(0xFFFF5252)
-                        else -> if (isXmas) Color(0xFFFB7185) else if (isIoniqDayLight) Color(0xFF0369A1) else Color(0xFF38BDF8)
+                        else -> if (isXmas) Color(0xFFFB7185) else if (isLightDayTheme) Color(0xFF0369A1) else Color(0xFF38BDF8)
                     }
                     Text(
                         text = if (isCharging) "⚡ $batteryPct%" else "🔋 $batteryPct%",
@@ -2543,6 +2574,7 @@ fun WeatherPrecipitationOverlay(
 fun MapSplitCenterRoadAndRadar(
     roadOffset: Float,
     elapsedSec: Float,
+    isDay: Boolean,
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
@@ -2551,12 +2583,15 @@ fun MapSplitCenterRoadAndRadar(
         val horizonY = h * 0.22f
         val centerX = w / 2f
 
-        // 지평선 은은한 시안 오로라 글로우
+        val primaryAccent = if (isDay) Color(0xFF0284C7) else Color(0xFF22D3EE)
+        val laneAccent = if (isDay) Color(0xFF0369A1) else Color(0xFF38BDF8)
+
+        // 지평선 은은한 글로우
         drawOval(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFF22D3EE).copy(alpha = 0.18f),
-                    Color(0xFF0284C7).copy(alpha = 0.06f),
+                    primaryAccent.copy(alpha = if (isDay) 0.14f else 0.18f),
+                    Color(0xFF0284C7).copy(alpha = 0.05f),
                     Color.Transparent
                 ),
                 center = Offset(centerX, horizonY + h * 0.12f),
@@ -2568,7 +2603,11 @@ fun MapSplitCenterRoadAndRadar(
 
         // 외곽 레일 (부드럽게 페이드)
         val railBrush = Brush.verticalGradient(
-            colors = listOf(Color.Transparent, Color(0xFF22D3EE).copy(alpha = 0.55f), Color(0xFF0EA5E9).copy(alpha = 0.20f)),
+            colors = listOf(
+                Color.Transparent,
+                primaryAccent.copy(alpha = if (isDay) 0.48f else 0.55f),
+                primaryAccent.copy(alpha = 0.18f)
+            ),
             startY = horizonY,
             endY = h
         )
@@ -2593,14 +2632,14 @@ fun MapSplitCenterRoadAndRadar(
             val alpha = (t1 * 0.85f).coerceIn(0.08f, 0.78f)
             val strokeW = (1.5f + t1 * 3.8f).dp.toPx()
             drawLine(
-                color = Color(0xFF38BDF8).copy(alpha = alpha),
+                color = laneAccent.copy(alpha = alpha),
                 start = Offset(leftX1, y1),
                 end = Offset(leftX2, y2),
                 strokeWidth = strokeW,
                 cap = StrokeCap.Round
             )
             drawLine(
-                color = Color(0xFF38BDF8).copy(alpha = alpha),
+                color = laneAccent.copy(alpha = alpha),
                 start = Offset(rightX1, y1),
                 end = Offset(rightX2, y2),
                 strokeWidth = strokeW,
@@ -2614,10 +2653,10 @@ fun MapSplitCenterRoadAndRadar(
         for (ring in 0..2) {
             val p = (pulsePhase + ring / 3f) % 1f
             val r = (46.dp.toPx() + p * 66.dp.toPx())
-            val alpha = ((1f - p) * 0.42f).coerceIn(0f, 0.42f)
+            val alpha = ((1f - p) * (if (isDay) 0.36f else 0.42f)).coerceIn(0f, 0.42f)
 
             drawArc(
-                color = Color(0xFF22D3EE).copy(alpha = alpha),
+                color = primaryAccent.copy(alpha = alpha),
                 startAngle = 152f,
                 sweepAngle = 56f,
                 useCenter = false,
@@ -2626,7 +2665,7 @@ fun MapSplitCenterRoadAndRadar(
                 style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
             )
             drawArc(
-                color = Color(0xFF22D3EE).copy(alpha = alpha),
+                color = primaryAccent.copy(alpha = alpha),
                 startAngle = -28f,
                 sweepAngle = 56f,
                 useCenter = false,
@@ -2639,12 +2678,19 @@ fun MapSplitCenterRoadAndRadar(
 }
 
 @Composable
-fun MapCarLocationMarker(modifier: Modifier = Modifier) {
+fun MapCarLocationMarker(
+    isDay: Boolean,
+    modifier: Modifier = Modifier
+) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         val cx = w / 2f
         val cy = h / 2f
+
+        val accent = if (isDay) Color(0xFF0284C7) else Color(0xFF22D3EE)
+        val bodyColor = if (isDay) Color(0xFF1E293B) else Color(0xFFE2E8F0)
+        val glassColor = if (isDay) Color(0xFF64748B) else Color(0xFF0F172A)
 
         // 전방 헤드라이트 빔 (위쪽 방향)
         val beamPath = Path().apply {
@@ -2657,16 +2703,16 @@ fun MapCarLocationMarker(modifier: Modifier = Modifier) {
         drawPath(
             path = beamPath,
             brush = Brush.verticalGradient(
-                colors = listOf(Color.Transparent, Color(0xFF22D3EE).copy(alpha = 0.42f)),
+                colors = listOf(Color.Transparent, accent.copy(alpha = if (isDay) 0.32f else 0.42f)),
                 startY = 0f,
                 endY = cy - h * 0.18f
             )
         )
 
-        // 차량 하부 시안 네온 글로우
+        // 차량 하부 글로우
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF22D3EE).copy(alpha = 0.45f), Color.Transparent),
+                colors = listOf(accent.copy(alpha = if (isDay) 0.32f else 0.45f), Color.Transparent),
                 center = Offset(cx, cy + h * 0.04f),
                 radius = w * 0.44f
             ),
@@ -2681,15 +2727,15 @@ fun MapCarLocationMarker(modifier: Modifier = Modifier) {
         val bodyTop = cy - bodyH / 2f + h * 0.04f
 
         drawRoundRect(
-            color = Color(0xFFE2E8F0),
+            color = bodyColor,
             topLeft = Offset(bodyLeft, bodyTop),
             size = Size(bodyW, bodyH),
             cornerRadius = CornerRadius(bodyW * 0.42f, bodyW * 0.42f)
         )
 
-        // 차체 시안 테두리
+        // 차체 테두리
         drawRoundRect(
-            color = Color(0xFF22D3EE),
+            color = accent,
             topLeft = Offset(bodyLeft, bodyTop),
             size = Size(bodyW, bodyH),
             cornerRadius = CornerRadius(bodyW * 0.42f, bodyW * 0.42f),
@@ -2700,7 +2746,7 @@ fun MapCarLocationMarker(modifier: Modifier = Modifier) {
         val glassW = bodyW * 0.72f
         val glassH = bodyH * 0.52f
         drawRoundRect(
-            color = Color(0xFF0F172A),
+            color = glassColor,
             topLeft = Offset(cx - glassW / 2f, bodyTop + bodyH * 0.22f),
             size = Size(glassW, glassH),
             cornerRadius = CornerRadius(glassW * 0.35f, glassW * 0.35f)
@@ -2708,12 +2754,12 @@ fun MapCarLocationMarker(modifier: Modifier = Modifier) {
 
         // 헤드라이트 2개 (전방)
         drawCircle(
-            color = Color(0xFF67E8F9),
+            color = if (isDay) Color(0xFF38BDF8) else Color(0xFF67E8F9),
             radius = 1.8.dp.toPx(),
             center = Offset(bodyLeft + bodyW * 0.22f, bodyTop + bodyH * 0.08f)
         )
         drawCircle(
-            color = Color(0xFF67E8F9),
+            color = if (isDay) Color(0xFF38BDF8) else Color(0xFF67E8F9),
             radius = 1.8.dp.toPx(),
             center = Offset(bodyLeft + bodyW * 0.78f, bodyTop + bodyH * 0.08f)
         )
@@ -2734,15 +2780,22 @@ fun MapLibreMapView(
     lat: Double,
     lng: Double,
     bearing: Double = 0.0,
+    isDay: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val styleUrl = if (isDay) {
+        "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json"
+    } else {
+        "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
+    }
+
     val mapView = remember {
         MapLibre.getInstance(context)
         MapView(context).apply {
             onCreate(Bundle())
             getMapAsync { map ->
-                map.setStyle(Style.Builder().fromUri("https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"))
+                map.setStyle(Style.Builder().fromUri(styleUrl))
                 map.cameraPosition = CameraPosition.Builder()
                     .target(LatLng(lat, lng))
                     .zoom(15.0)
@@ -2750,6 +2803,12 @@ fun MapLibreMapView(
                     .bearing(bearing)
                     .build()
             }
+        }
+    }
+
+    LaunchedEffect(styleUrl) {
+        mapView.getMapAsync { map ->
+            map.setStyle(Style.Builder().fromUri(styleUrl))
         }
     }
 

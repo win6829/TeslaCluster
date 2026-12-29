@@ -93,7 +93,8 @@ enum class WeatherType(val label: String, val dayIcon: String, val nightIcon: St
 enum class ClusterTheme {
     NEON_IONIQ,
     CHRISTMAS,
-    MAP_SPLIT
+    MAP_SPLIT,
+    CHERRY_BLOSSOM
 }
 
 // ==========================================
@@ -761,7 +762,8 @@ fun TeslaClusterScreen() {
         val nextTheme = when (currentTheme) {
             ClusterTheme.NEON_IONIQ -> ClusterTheme.CHRISTMAS
             ClusterTheme.CHRISTMAS -> ClusterTheme.MAP_SPLIT
-            ClusterTheme.MAP_SPLIT -> ClusterTheme.NEON_IONIQ
+            ClusterTheme.MAP_SPLIT -> ClusterTheme.CHERRY_BLOSSOM
+            ClusterTheme.CHERRY_BLOSSOM -> ClusterTheme.NEON_IONIQ
         }
         currentTheme = nextTheme
         prefs.edit().putString("last_theme", nextTheme.name).apply()
@@ -1157,6 +1159,103 @@ fun TeslaClusterScreen() {
                     }
                 }
             }
+
+            ClusterTheme.CHERRY_BLOSSOM -> {
+                val sakuraTopColor by animateColorAsState(
+                    targetValue = if (activeIsDay) Color(0xFFFFF5F8) else Color(0xFF09071A),
+                    animationSpec = tween(450), label = "sakura_top"
+                )
+                val sakuraBottomColor by animateColorAsState(
+                    targetValue = if (activeIsDay) Color(0xFFFCE7F3) else Color(0xFF1F1033),
+                    animationSpec = tween(450), label = "sakura_bottom"
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(sakuraTopColor, sakuraBottomColor)))
+                ) {
+                    CherryBlossomSkyBackground(
+                        weather = activeWeather,
+                        isDay = activeIsDay,
+                        elapsedSec = elapsedSec,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.62f)
+                    )
+
+                    CherryBlossomHighwayRoadCanvas(
+                        roadOffset = roadScrollPhase,
+                        elapsedSec = elapsedSec,
+                        isDay = activeIsDay,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.46f)
+                            .align(Alignment.BottomCenter)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 28.dp)
+                            .size(width = 200.dp, height = 112.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { toggleTheme() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawOval(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.Black.copy(alpha = if (activeIsDay) 0.32f else 0.82f), Color.Transparent),
+                                    center = Offset(size.width / 2f, size.height * 0.88f),
+                                    radius = size.width * 0.52f
+                                ),
+                                topLeft = Offset(size.width * 0.05f, size.height * 0.72f),
+                                size = Size(size.width * 0.9f, size.height * 0.28f)
+                            )
+                        }
+                        Image(
+                            painter = painterResource(id = R.drawable.car_model3),
+                            contentDescription = "Tesla Model 3 Highland",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    CherryBlossomSpeedometer240(
+                        speed = smoothSpeedKmh,
+                        displayedSpeedInt = displayedSpeedInt,
+                        maxSpeed = 240f,
+                        isDay = activeIsDay,
+                        isTestDriving = isTestDriving,
+                        onClickSpeedometer = toggleTestDrive,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 24.dp, top = 16.dp)
+                            .size(275.dp)
+                    )
+
+                    CherryBlossomTripGauge(
+                        distanceKm = totalDistanceMeters / 1000f,
+                        driveTimeSec = tripDurationSec,
+                        isDay = activeIsDay,
+                        onResetTrip = resetTrip,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 24.dp, top = 16.dp)
+                            .size(275.dp)
+                    )
+
+                    CherryBlossomPetalsOverlay(
+                        elapsedSec = elapsedSec,
+                        speedKmh = smoothSpeedKmh,
+                        isDay = activeIsDay,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
         }
 
         SpeedLimitSignBadge(
@@ -1176,28 +1275,34 @@ fun TeslaClusterScreen() {
         }
 
         val isXmas = currentTheme == ClusterTheme.CHRISTMAS
+        val isCherry = currentTheme == ClusterTheme.CHERRY_BLOSSOM
         val topPrimaryText = when {
             isXmas -> if (activeIsDay) Color(0xFF3B0712) else Color(0xFFFFF1F2)
+            isCherry -> if (activeIsDay) Color(0xFF4C0519) else Color(0xFFFFF1F5)
             isLightDayTheme -> Color(0xFF161A20)
             else -> Color.White
         }
         val topAccentText = when {
             isXmas -> if (activeIsDay) Color(0xFFBE123C) else Color(0xFFFDE047)
+            isCherry -> if (activeIsDay) Color(0xFFDB2777) else Color(0xFFF472B6)
             isLightDayTheme -> Color(0xFF0284C7)
             else -> Color(0xFF22D3EE)
         }
         val topChipBg = when {
             isXmas -> if (activeIsDay) Color(0xE6FFF1F2) else Color(0xB3450A14)
+            isCherry -> if (activeIsDay) Color(0xE6FFF5F8) else Color(0xB31E1136)
             isLightDayTheme -> Color(0xD9FFFFFF)
             else -> Color(0x990F172A)
         }
         val topChipBorder = when {
             isXmas -> if (activeIsDay) Color(0x66E11D48) else Color(0x66FB7185)
+            isCherry -> if (activeIsDay) Color(0x66EC4899) else Color(0x66F472B6)
             isLightDayTheme -> Color(0x550284C7)
             else -> Color(0x5538BDF8)
         }
         val addressTextColor = when {
             isXmas -> if (activeIsDay) Color(0xFF881337) else Color(0xFFFECDD3)
+            isCherry -> if (activeIsDay) Color(0xFF831843) else Color(0xFFFBCFE8)
             isLightDayTheme -> Color(0xFF475569)
             else -> Color(0xFF94A3B8)
         }
@@ -1231,7 +1336,12 @@ fun TeslaClusterScreen() {
                     val batColor = when {
                         isCharging -> if (isXmas) Color(0xFF4ADE80) else topAccentText
                         batteryPct <= 20 -> Color(0xFFFF5252)
-                        else -> if (isXmas) Color(0xFFFB7185) else if (isLightDayTheme) Color(0xFF0369A1) else Color(0xFF38BDF8)
+                        else -> when {
+                            isXmas -> Color(0xFFFB7185)
+                            isCherry -> if (activeIsDay) Color(0xFFBE185D) else Color(0xFFF9A8D4)
+                            isLightDayTheme -> Color(0xFF0369A1)
+                            else -> Color(0xFF38BDF8)
+                        }
                     }
                     Text(
                         text = if (isCharging) "⚡ $batteryPct%" else "🔋 $batteryPct%",
@@ -2570,6 +2680,9 @@ fun WeatherPrecipitationOverlay(
     }
 }
 
+// ==========================================
+// 4. 테마3 (MAP_SPLIT) 전용 컴포넌트
+// ==========================================
 @Composable
 fun MapSplitCenterRoadAndRadar(
     roadOffset: Float,
@@ -2586,7 +2699,6 @@ fun MapSplitCenterRoadAndRadar(
         val primaryAccent = if (isDay) Color(0xFF0284C7) else Color(0xFF22D3EE)
         val laneAccent = if (isDay) Color(0xFF0369A1) else Color(0xFF38BDF8)
 
-        // 지평선 은은한 글로우
         drawOval(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -2601,7 +2713,6 @@ fun MapSplitCenterRoadAndRadar(
             size = Size(w, h * 0.45f)
         )
 
-        // 외곽 레일 (부드럽게 페이드)
         val railBrush = Brush.verticalGradient(
             colors = listOf(
                 Color.Transparent,
@@ -2614,7 +2725,6 @@ fun MapSplitCenterRoadAndRadar(
         drawLine(railBrush, Offset(centerX - 18f, horizonY), Offset(w * 0.08f, h), strokeWidth = 2.2.dp.toPx())
         drawLine(railBrush, Offset(centerX + 18f, horizonY), Offset(w * 0.92f, h), strokeWidth = 2.2.dp.toPx())
 
-        // 중앙 점선 차선
         val dashCount = 6
         for (i in 0 until dashCount) {
             val tStartRaw = (i.toFloat() / dashCount + roadOffset) % 1f
@@ -2647,7 +2757,6 @@ fun MapSplitCenterRoadAndRadar(
             )
         }
 
-        // 차량 주변 좌·우 레이더 파동
         val carCenter = Offset(centerX, h - 78.dp.toPx())
         val pulsePhase = (elapsedSec * 0.65f) % 1f
         for (ring in 0..2) {
@@ -2692,7 +2801,6 @@ fun MapCarLocationMarker(
         val bodyColor = if (isDay) Color(0xFF1E293B) else Color(0xFFE2E8F0)
         val glassColor = if (isDay) Color(0xFF64748B) else Color(0xFF0F172A)
 
-        // 전방 헤드라이트 빔 (위쪽 방향)
         val beamPath = Path().apply {
             moveTo(cx - w * 0.14f, cy - h * 0.24f)
             lineTo(cx - w * 0.34f, 0f)
@@ -2709,7 +2817,6 @@ fun MapCarLocationMarker(
             )
         )
 
-        // 차량 하부 글로우
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(accent.copy(alpha = if (isDay) 0.32f else 0.45f), Color.Transparent),
@@ -2720,7 +2827,6 @@ fun MapCarLocationMarker(
             center = Offset(cx, cy + h * 0.04f)
         )
 
-        // 차체 (탑뷰 세단 실루엣)
         val bodyW = w * 0.34f
         val bodyH = h * 0.56f
         val bodyLeft = cx - bodyW / 2f
@@ -2733,7 +2839,6 @@ fun MapCarLocationMarker(
             cornerRadius = CornerRadius(bodyW * 0.42f, bodyW * 0.42f)
         )
 
-        // 차체 테두리
         drawRoundRect(
             color = accent,
             topLeft = Offset(bodyLeft, bodyTop),
@@ -2742,7 +2847,6 @@ fun MapCarLocationMarker(
             style = Stroke(width = 1.4.dp.toPx())
         )
 
-        // 전면 유리 + 루프 글라스
         val glassW = bodyW * 0.72f
         val glassH = bodyH * 0.52f
         drawRoundRect(
@@ -2752,7 +2856,6 @@ fun MapCarLocationMarker(
             cornerRadius = CornerRadius(glassW * 0.35f, glassW * 0.35f)
         )
 
-        // 헤드라이트 2개 (전방)
         drawCircle(
             color = if (isDay) Color(0xFF38BDF8) else Color(0xFF67E8F9),
             radius = 1.8.dp.toPx(),
@@ -2764,7 +2867,6 @@ fun MapCarLocationMarker(
             center = Offset(bodyLeft + bodyW * 0.78f, bodyTop + bodyH * 0.08f)
         )
 
-        // 테일램프 (후방 레드 포인트)
         drawLine(
             color = Color(0xFFFF3B5C),
             start = Offset(bodyLeft + bodyW * 0.18f, bodyTop + bodyH * 0.93f),
@@ -2834,4 +2936,584 @@ fun MapLibreMapView(
     }
 
     AndroidView(factory = { mapView }, modifier = modifier)
+}
+
+// ==========================================
+// 5. 테마4 (CHERRY_BLOSSOM) 전용 컴포넌트
+// ==========================================
+@Composable
+fun CherryBlossomSkyBackground(
+    weather: WeatherType,
+    isDay: Boolean,
+    elapsedSec: Float,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+
+        val skyColors = if (isDay) {
+            when (weather) {
+                WeatherType.CLEAR -> listOf(Color(0xFF93C5FD), Color(0xFFFBCFE8), Color(0xFFFFF5F8))
+                WeatherType.CLOUDY -> listOf(Color(0xFF94A3B8), Color(0xFFE2D5E0), Color(0xFFFCE7F3))
+                WeatherType.RAIN -> listOf(Color(0xFF64748B), Color(0xFF9E8FA0), Color(0xFFE5D4E0))
+                WeatherType.SNOW -> listOf(Color(0xFFCBD5E1), Color(0xFFF3E8EE), Color(0xFFFFF5F8))
+            }
+        } else {
+            when (weather) {
+                WeatherType.CLEAR -> listOf(Color(0xFF070514), Color(0xFF1A0F2E), Color(0xFF2B143D))
+                else -> listOf(Color(0xFF0B0917), Color(0xFF1C1329), Color(0xFF2A1936))
+            }
+        }
+        drawRect(brush = Brush.verticalGradient(skyColors))
+
+        if (isDay) {
+            val sunCenter = Offset(w * 0.64f, h * 0.24f)
+            val pulse = 1f + sin(elapsedSec * 1.2f) * 0.03f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFFFF7ED).copy(alpha = 0.88f),
+                        Color(0xFFFBCFE8).copy(alpha = 0.42f),
+                        Color.Transparent
+                    ),
+                    center = sunCenter,
+                    radius = h * 0.36f * pulse
+                ),
+                center = sunCenter,
+                radius = h * 0.36f * pulse
+            )
+            drawCircle(color = Color(0xFFFFFBF0), center = sunCenter, radius = h * 0.056f)
+
+            val drift = (elapsedSec * 11f) % (w + 320f)
+            val shift1 = drift - 160f
+            val shift2 = ((drift + (w + 320f) * 0.48f) % (w + 320f)) - 160f
+            drawVolumetricCumulus(
+                shift1, h * 0.25f, 0.90f,
+                Color(0xFFE9C9D8).copy(alpha = 0.55f),
+                Color(0xFFFFF7FA).copy(alpha = 0.92f),
+                Color.White
+            )
+            drawVolumetricCumulus(
+                shift2, h * 0.17f, 0.78f,
+                Color(0xFFE9C9D8).copy(alpha = 0.50f),
+                Color(0xFFFFF7FA).copy(alpha = 0.90f),
+                Color.White
+            )
+        } else {
+            for (i in 0 until 28) {
+                val sx = ((i * 167.3f) % 0.94f + 0.03f) * w
+                val sy = ((i * 83.7f) % 0.46f + 0.04f) * h
+                val twinkle = 0.35f + 0.65f * ((sin(elapsedSec * (1.4f + (i % 4) * 0.6f) + i) + 1f) * 0.5f)
+                drawCircle(
+                    color = Color(0xFFFCE7F3).copy(alpha = twinkle),
+                    center = Offset(sx, sy),
+                    radius = (0.9f + (i % 3) * 0.45f).dp.toPx()
+                )
+            }
+            val moonCenter = Offset(w * 0.65f, h * 0.22f)
+            val moonR = h * 0.056f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFF9A8D4).copy(alpha = 0.32f), Color.Transparent),
+                    center = moonCenter,
+                    radius = moonR * 3.8f
+                ),
+                center = moonCenter,
+                radius = moonR * 3.8f
+            )
+            drawCircle(color = Color(0xFFFFF5F8), center = moonCenter, radius = moonR)
+        }
+    }
+}
+
+@Composable
+fun CherryBlossomHighwayRoadCanvas(
+    roadOffset: Float,
+    elapsedSec: Float,
+    isDay: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val horizonY = h * 0.14f
+        val centerX = w / 2f
+
+        val roadTop = if (isDay) Color(0xFFEBD8E2) else Color(0xFF140B24)
+        val roadBottom = if (isDay) Color(0xFFFDF2F8) else Color(0xFF261238)
+        drawRect(brush = Brush.verticalGradient(listOf(roadTop, roadBottom)))
+
+        val glowColor = if (isDay) Color(0xFFEC4899).copy(alpha = 0.14f) else Color(0xFFF472B6).copy(alpha = 0.24f)
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(Color.Transparent, glowColor, Color.Transparent),
+                startX = centerX - w * 0.18f,
+                endX = centerX + w * 0.18f
+            )
+        )
+
+        val railColor = if (isDay) Color(0xFFDB2777).copy(alpha = 0.72f) else Color(0xFFF472B6)
+        drawLine(railColor, Offset(centerX - 18f, horizonY), Offset(w * 0.12f, h), strokeWidth = 3.2.dp.toPx())
+        drawLine(railColor, Offset(centerX + 18f, horizonY), Offset(w * 0.88f, h), strokeWidth = 3.2.dp.toPx())
+
+        val laneColor = if (isDay) Color(0xFFEC4899).copy(alpha = 0.80f) else Color(0xFFFBCFE8)
+        val dashCount = 7
+        for (i in 0 until dashCount) {
+            val tStartRaw = (i.toFloat() / dashCount + roadOffset) % 1f
+            val tEndRaw = (tStartRaw + 0.07f).coerceAtMost(1f)
+            val t1 = tStartRaw * tStartRaw
+            val t2 = tEndRaw * tEndRaw
+
+            val y1 = horizonY + t1 * (h - horizonY)
+            val y2 = horizonY + t2 * (h - horizonY)
+
+            val leftX1 = centerX - (12f + t1 * w * 0.20f)
+            val leftX2 = centerX - (12f + t2 * w * 0.20f)
+            val rightX1 = centerX + (12f + t1 * w * 0.20f)
+            val rightX2 = centerX + (12f + t2 * w * 0.20f)
+
+            val strokeW = (2f + t1 * 5.5f).dp.toPx()
+            drawLine(color = laneColor, start = Offset(leftX1, y1), end = Offset(leftX2, y2), strokeWidth = strokeW, cap = StrokeCap.Round)
+            drawLine(color = laneColor, start = Offset(rightX1, y1), end = Offset(rightX2, y2), strokeWidth = strokeW, cap = StrokeCap.Round)
+        }
+
+        // 도로 위 떨어진 꽃잎 포인트
+        val roadPetalCount = 14
+        for (i in 0 until roadPetalCount) {
+            val rawT = (i.toFloat() / roadPetalCount + roadOffset) % 1f
+            val p = rawT * rawT
+            if (p < 0.05f) continue
+
+            val py = horizonY + (h - horizonY) * p
+            val side = if (i % 2 == 0) -1f else 1f
+            val laneSpread = ((i * 37) % 100) / 100f
+            val px = centerX + side * (16f + p * w * (0.08f + laneSpread * 0.26f))
+            val r = (1.5f + p * 3.5f).dp.toPx()
+            drawOval(
+                color = if (i % 3 == 0) Color(0xFFF9A8D4).copy(alpha = 0.75f) else Color(0xFFFBCFE8).copy(alpha = 0.65f),
+                topLeft = Offset(px - r, py - r * 0.5f),
+                size = Size(r * 2f, r)
+            )
+        }
+
+        // 양옆 벚꽃 가로수길
+        val sway = sin(elapsedSec * 1.8f) * 3.5f
+        val treeCount = 5
+        for (i in 0 until treeCount) {
+            val rawT = (i.toFloat() / treeCount + roadOffset) % 1f
+            val p = rawT * rawT
+            if (p < 0.04f) continue
+
+            val treeY = horizonY + (h - horizonY) * p
+            val scale = (0.28f + 1.15f * p) * (w / 1280f).coerceIn(0.65f, 1.35f) * 1.95f
+
+            val leftEdgeX = (centerX - 18f) + (w * 0.12f - (centerX - 18f)) * p
+            val rightEdgeX = (centerX + 18f) + (w * 0.88f - (centerX + 18f)) * p
+
+            val leftTreeX = leftEdgeX - (44f * scale)
+            val rightTreeX = rightEdgeX + (44f * scale)
+
+            drawRoadsideCherryBlossomTree(
+                centerX = leftTreeX,
+                baseY = treeY,
+                scale = scale,
+                swayOffset = sway * p,
+                isDay = isDay
+            )
+            drawRoadsideCherryBlossomTree(
+                centerX = rightTreeX,
+                baseY = treeY,
+                scale = scale,
+                swayOffset = -sway * p,
+                isDay = isDay
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawRoadsideCherryBlossomTree(
+    centerX: Float,
+    baseY: Float,
+    scale: Float,
+    swayOffset: Float,
+    isDay: Boolean
+) {
+    val trunkW = 8.5f * scale
+    val trunkH = 34f * scale
+    val trunkColor = if (isDay) Color(0xFF5D3A3A) else Color(0xFF331B29)
+
+    if (!isDay) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFF472B6).copy(alpha = 0.28f), Color.Transparent),
+                center = Offset(centerX, baseY - trunkH * 0.9f),
+                radius = 44f * scale
+            ),
+            radius = 44f * scale,
+            center = Offset(centerX, baseY - trunkH * 0.9f)
+        )
+    }
+
+    drawRect(
+        color = trunkColor,
+        topLeft = Offset(centerX - trunkW / 2f, baseY - trunkH),
+        size = Size(trunkW, trunkH)
+    )
+    drawLine(
+        color = trunkColor,
+        start = Offset(centerX, baseY - trunkH * 0.72f),
+        end = Offset(centerX - 16f * scale, baseY - trunkH * 1.15f),
+        strokeWidth = 3.5f * scale,
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = trunkColor,
+        start = Offset(centerX, baseY - trunkH * 0.78f),
+        end = Offset(centerX + 16f * scale, baseY - trunkH * 1.18f),
+        strokeWidth = 3.5f * scale,
+        cap = StrokeCap.Round
+    )
+
+    val crownY = baseY - trunkH - 12f * scale
+    val deepPink = if (isDay) Color(0xFFF472B6) else Color(0xFFDB2777)
+    val midPink = if (isDay) Color(0xFFF9A8D4) else Color(0xFFF472B6)
+    val lightPink = if (isDay) Color(0xFFFCE7F3) else Color(0xFFFBCFE8)
+
+    val clusters = listOf(
+        Triple(-22f, 4f, 18f) to deepPink,
+        Triple(22f, 4f, 18f) to deepPink,
+        Triple(0f, 8f, 20f) to deepPink,
+        Triple(-14f, -8f, 19f) to midPink,
+        Triple(14f, -7f, 19f) to midPink,
+        Triple(0f, -15f, 21f) to midPink,
+        Triple(-8f, -14f, 13f) to lightPink,
+        Triple(10f, -11f, 12f) to lightPink,
+        Triple(0f, -20f, 11f) to Color(0xFFFFF5F8).copy(alpha = 0.85f)
+    )
+
+    clusters.forEach { (pos, col) ->
+        val (dx, dy, r) = pos
+        drawCircle(
+            color = col,
+            radius = r * scale,
+            center = Offset(centerX + dx * scale + swayOffset, crownY + dy * scale)
+        )
+    }
+}
+
+@Composable
+fun CherryBlossomPetalsOverlay(
+    elapsedSec: Float,
+    speedKmh: Float,
+    isDay: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val speedBoost = 1f + (speedKmh / 140f).coerceIn(0f, 1.4f)
+        val petalCount = 42
+
+        val palette = if (isDay) {
+            listOf(Color(0xFFFBCFE8), Color(0xFFF9A8D4), Color(0xFFF472B6), Color(0xFFFFF1F2))
+        } else {
+            listOf(Color(0xFFFBCFE8), Color(0xFFF472B6), Color(0xFFF9A8D4), Color(0xFFFCE7F3))
+        }
+
+        for (i in 0 until petalCount) {
+            val seed = i * 73.19f
+            val fallRate = (0.09f + (i % 5) * 0.025f) * speedBoost
+            val progressY = ((elapsedSec * fallRate) + (seed % 1f)) % 1f
+            val windDrift = (elapsedSec * (28f + (i % 4) * 12f) * speedBoost)
+            val swayX = sin(elapsedSec * (1.8f + (i % 3) * 0.5f) + i) * 26f
+
+            val x = (((seed * 23.7f) - windDrift) % (w + 80f) + (w + 80f)) % (w + 80f) - 40f + swayX
+            val y = progressY * (h + 40f) - 20f
+
+            val petalW = (5.5f + (i % 4) * 2.2f).dp.toPx()
+            val petalH = petalW * 0.58f
+            val angle = (elapsedSec * (45f + (i % 5) * 18f) + i * 37f) % 360f
+            val petalColor = palette[i % palette.size].copy(alpha = 0.62f + (i % 3) * 0.12f)
+
+            rotate(degrees = angle, pivot = Offset(x, y)) {
+                val path = Path().apply {
+                    moveTo(x - petalW * 0.5f, y)
+                    quadraticBezierTo(x, y - petalH * 0.85f, x + petalW * 0.5f, y)
+                    quadraticBezierTo(x, y + petalH * 0.85f, x - petalW * 0.5f, y)
+                    close()
+                }
+                drawPath(path = path, color = petalColor)
+            }
+        }
+    }
+}
+
+@Composable
+fun CherryBlossomSpeedometer240(
+    speed: Float,
+    displayedSpeedInt: Int,
+    maxSpeed: Float = 240f,
+    isDay: Boolean,
+    isTestDriving: Boolean,
+    onClickSpeedometer: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val progress = (speed / maxSpeed).coerceIn(0f, 1f)
+    val startAngle = 135f
+    val maxSweep = 270f
+    val currentSweep = progress * maxSweep
+
+    val mainTextColor = if (isDay) Color(0xFF4C0519) else Color(0xFFFFF1F5)
+    val subTextColor = if (isDay) Color(0xFF9D174D) else Color(0xFFF9A8D4)
+    val ringColor = if (isDay) Color(0xFFDB2777) else Color(0xFFF472B6)
+    val ringHighlight = if (isDay) Color(0xFFF472B6) else Color(0xFFFCE7F3)
+    val trackColor = if (isDay) Color(0xFFEC4899).copy(alpha = 0.18f) else Color(0xFFFBCFE8).copy(alpha = 0.18f)
+
+    Box(
+        modifier = modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null
+        ) { onClickSpeedometer() },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val radius = size.minDimension / 2f - 14.dp.toPx()
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val arcTopLeft = Offset(center.x - radius, center.y - radius)
+            val arcSize = Size(radius * 2f, radius * 2f)
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(ringColor.copy(alpha = if (isDay) 0.10f else 0.18f), Color.Transparent),
+                    center = center,
+                    radius = radius + 12.dp.toPx()
+                ),
+                radius = radius + 12.dp.toPx(),
+                center = center
+            )
+
+            drawArc(
+                color = trackColor,
+                startAngle = startAngle,
+                sweepAngle = maxSweep,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            if (currentSweep > 0.5f) {
+                val sweepFrac = (currentSweep / 360f).coerceIn(0.01f, 0.76f)
+                rotate(degrees = startAngle, pivot = center) {
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            0.0f to ringColor.copy(alpha = 0.25f),
+                            (sweepFrac * 0.85f) to ringColor,
+                            sweepFrac to ringHighlight,
+                            (sweepFrac + 0.005f).coerceAtMost(1f) to Color.Transparent,
+                            center = center
+                        ),
+                        startAngle = 0f,
+                        sweepAngle = currentSweep,
+                        useCenter = false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round)
+                    )
+
+                    val endRad = Math.toRadians(currentSweep.toDouble())
+                    val innerR = radius * 0.62f
+                    val pStart = Offset(
+                        center.x + (cos(endRad) * innerR).toFloat(),
+                        center.y + (sin(endRad) * innerR).toFloat()
+                    )
+                    val pEnd = Offset(
+                        center.x + (cos(endRad) * radius).toFloat(),
+                        center.y + (sin(endRad) * radius).toFloat()
+                    )
+                    drawLine(
+                        color = if (isDay) Color(0xFFBE185D) else Color(0xFFFFF1F5),
+                        start = pStart,
+                        end = pEnd,
+                        strokeWidth = 3.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+
+            val tickPaint = Paint().apply {
+                color = if (isDay) android.graphics.Color.parseColor("#9D174D") else android.graphics.Color.parseColor("#FBCFE8")
+                textSize = 10.sp.toPx()
+                textAlign = Paint.Align.CENTER
+                isAntiAlias = true
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+
+            for (v in 0..240 step 10) {
+                val isMajor = v % 20 == 0
+                val angleDeg = startAngle + (v / maxSpeed) * maxSweep
+                val rad = Math.toRadians(angleDeg.toDouble())
+
+                val outerR = radius - 3.dp.toPx()
+                val innerR = outerR - if (isMajor) 9.dp.toPx() else 4.5.dp.toPx()
+
+                val tickCol = if (v <= speed) ringColor else trackColor.copy(alpha = 0.65f)
+                drawLine(
+                    color = tickCol,
+                    start = Offset(center.x + (cos(rad) * innerR).toFloat(), center.y + (sin(rad) * innerR).toFloat()),
+                    end = Offset(center.x + (cos(rad) * outerR).toFloat(), center.y + (sin(rad) * outerR).toFloat()),
+                    strokeWidth = if (isMajor) 2.dp.toPx() else 1.2.dp.toPx()
+                )
+
+                if (isMajor) {
+                    val labelR = radius - 21.dp.toPx()
+                    val lx = center.x + (cos(rad) * labelR).toFloat()
+                    val ly = center.y + (sin(rad) * labelR).toFloat() + 3.5.dp.toPx()
+                    drawContext.canvas.nativeCanvas.drawText(v.toString(), lx, ly, tickPaint)
+                }
+            }
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = if (displayedSpeedInt == 0) "N" else "D",
+                color = mainTextColor,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.SansSerif
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (isDay) "Sakura Day" else "Sakura Night",
+                color = subTextColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = FontFamily.SansSerif
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "$displayedSpeedInt",
+                color = mainTextColor,
+                fontSize = 64.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.SansSerif,
+                letterSpacing = (-2).sp
+            )
+            Text(
+                text = if (isTestDriving) "TEST" else "km/h",
+                color = if (isTestDriving) Color(0xFF00C853) else subTextColor,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = FontFamily.SansSerif
+            )
+        }
+    }
+}
+
+@Composable
+fun CherryBlossomTripGauge(
+    distanceKm: Float,
+    driveTimeSec: Float,
+    isDay: Boolean,
+    onResetTrip: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val mainTextColor = if (isDay) Color(0xFF4C0519) else Color(0xFFFFF1F5)
+    val subTextColor = if (isDay) Color(0xFF9D174D) else Color(0xFFF9A8D4)
+    val accentColor = if (isDay) Color(0xFFDB2777) else Color(0xFFF472B6)
+    val trackColor = if (isDay) Color(0xFFEC4899).copy(alpha = 0.18f) else Color(0xFFFBCFE8).copy(alpha = 0.18f)
+    val badgeBgColor = if (isDay) Color(0xF2FFF5F8) else Color(0xCC1E1136)
+    val badgeBorderColor = if (isDay) Color(0x55EC4899) else Color(0x55F472B6)
+
+    val tripProgress = ((distanceKm % 100f) / 100f).coerceIn(0f, 1f)
+
+    Box(
+        modifier = modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null
+        ) { onResetTrip() },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val radius = size.minDimension / 2f - 14.dp.toPx()
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val arcTopLeft = Offset(center.x - radius, center.y - radius)
+            val arcSize = Size(radius * 2f, radius * 2f)
+
+            drawArc(
+                color = trackColor,
+                startAngle = 135f,
+                sweepAngle = 270f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            drawArc(
+                color = accentColor,
+                startAngle = 135f,
+                sweepAngle = 270f * tripProgress,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 20.dp)
+        ) {
+            Text(
+                text = "TRIP A",
+                color = accentColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = String.format(Locale.US, "%.1f", distanceKm),
+                color = mainTextColor,
+                fontSize = 42.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.SansSerif
+            )
+            Text(
+                text = "km",
+                color = subTextColor,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .background(badgeBgColor, RoundedCornerShape(12.dp))
+                    .border(1.dp, badgeBorderColor, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = formatDriveTime(driveTimeSec),
+                    color = accentColor,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(
+                    text = "(터치하여 초기화)",
+                    color = subTextColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
 }

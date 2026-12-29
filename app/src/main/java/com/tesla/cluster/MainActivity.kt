@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.*
 import kotlinx.coroutines.Dispatchers
@@ -70,18 +71,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.*
-import androidx.compose.ui.viewinterop.AndroidView
-import org.maplibre.android.MapLibre
-import org.maplibre.android.camera.CameraPosition
-import org.maplibre.android.geometry.LatLng
-import org.maplibre.android.maps.MapView
-import org.maplibre.android.maps.Style
+
 enum class WeatherType(val label: String, val dayIcon: String, val nightIcon: String) {
     CLEAR("맑음", "☀️", "🌕"),
     CLOUDY("구름", "☁️", "☁️"),
@@ -91,7 +92,8 @@ enum class WeatherType(val label: String, val dayIcon: String, val nightIcon: St
 
 enum class ClusterTheme {
     NEON_IONIQ,
-    CHRISTMAS
+    CHRISTMAS,
+    MAP_SPLIT
 }
 
 // ==========================================
@@ -319,7 +321,6 @@ class SpeedCameraManager(private val context: Context) {
                 abs(cam.lon - currentLoc.longitude) > 0.015
             ) continue
 
-            // 고속 주행(고속도로/자동차전용도로) 중 하부/측도 저속(30~50km/h) 카메라 오탐 차단
             if (currentSpeedKmh >= 75f && cam.limitKmh <= 50) continue
 
             val maxAlertDist = if (cam.isHighway) 1000f else 500f
@@ -336,19 +337,15 @@ class SpeedCameraManager(private val context: Context) {
                 val bearingToCam = ((results[1] % 360f) + 360f) % 360f
                 val headingToCamDiff = angularDiffDeg(myBearing, bearingToCam)
 
-                // 전방 시야각 제한
                 val maxAngleDeg = if (cam.isHighway) 18f else 15f
                 if (headingToCamDiff > maxAngleDeg) continue
 
-                // 횡방향 이격거리(옆길/측도 차단)
                 val crossTrackMeters = dist * sin(Math.toRadians(headingToCamDiff.toDouble())).toFloat()
                 val maxCrossTrackMeters = if (cam.isHighway) 35f else 22f
                 if (crossTrackMeters > maxCrossTrackMeters) continue
 
-                // 60km 간선도로 주행 중 옆 골목 스쿨존(30km/h) 카메라 차단 (정면 10m 이내만 허용)
                 if (currentSpeedKmh >= 55f && cam.limitKmh <= 30 && crossTrackMeters > 10f) continue
 
-                // 도로 링크 방위각 축 정렬 확인
                 if (cam.linkBearing in 0.0..360.0) {
                     val lkBear = cam.linkBearing.toFloat()
                     val forwardDiff = angularDiffDeg(myBearing, lkBear)
@@ -763,7 +760,8 @@ fun TeslaClusterScreen() {
     val toggleTheme = {
         val nextTheme = when (currentTheme) {
             ClusterTheme.NEON_IONIQ -> ClusterTheme.CHRISTMAS
-            ClusterTheme.CHRISTMAS -> ClusterTheme.NEON_IONIQ
+            ClusterTheme.CHRISTMAS -> ClusterTheme.MAP_SPLIT
+            ClusterTheme.MAP_SPLIT -> ClusterTheme.NEON_IONIQ
         }
         currentTheme = nextTheme
         prefs.edit().putString("last_theme", nextTheme.name).apply()
@@ -786,182 +784,257 @@ fun TeslaClusterScreen() {
             .fillMaxSize()
             .background(if (isIoniqDayLight) Color(0xFFF3F6FA) else Color(0xFF000000))
     ) {
-        if (currentTheme == ClusterTheme.NEON_IONIQ) {
-            val bgTopColor by animateColorAsState(
-                targetValue = if (activeIsDay) Color(0xFFEAF2FA) else Color(0xFF020408),
-                animationSpec = tween(450), label = "t2_top"
-            )
-            val bgBottomColor by animateColorAsState(
-                targetValue = if (activeIsDay) Color(0xFFFFFFFF) else Color(0xFF050A14),
-                animationSpec = tween(450), label = "t2_bottom"
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(bgTopColor, bgBottomColor)))
-            ) {
-                Theme2SkyBackground(
-                    weather = activeWeather,
-                    isDay = activeIsDay,
-                    elapsedSec = elapsedSec,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.62f)
+        when (currentTheme) {
+            ClusterTheme.NEON_IONIQ -> {
+                val bgTopColor by animateColorAsState(
+                    targetValue = if (activeIsDay) Color(0xFFEAF2FA) else Color(0xFF020408),
+                    animationSpec = tween(450), label = "t2_top"
                 )
-
-                NeonHighwayRoadCanvas(
-                    roadOffset = roadScrollPhase,
-                    isDay = activeIsDay,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.45f)
-                        .align(Alignment.BottomCenter)
+                val bgBottomColor by animateColorAsState(
+                    targetValue = if (activeIsDay) Color(0xFFFFFFFF) else Color(0xFF050A14),
+                    animationSpec = tween(450), label = "t2_bottom"
                 )
 
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 28.dp)
-                        .size(width = 200.dp, height = 112.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { toggleTheme() },
-                    contentAlignment = Alignment.Center
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(bgTopColor, bgBottomColor)))
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawOval(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color.Black.copy(alpha = if (activeIsDay) 0.35f else 0.85f), Color.Transparent),
-                                center = Offset(size.width / 2f, size.height * 0.88f),
-                                radius = size.width * 0.52f
-                            ),
-                            topLeft = Offset(size.width * 0.05f, size.height * 0.72f),
-                            size = Size(size.width * 0.9f, size.height * 0.28f)
+                    Theme2SkyBackground(
+                        weather = activeWeather,
+                        isDay = activeIsDay,
+                        elapsedSec = elapsedSec,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.62f)
+                    )
+
+                    NeonHighwayRoadCanvas(
+                        roadOffset = roadScrollPhase,
+                        isDay = activeIsDay,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.45f)
+                            .align(Alignment.BottomCenter)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 28.dp)
+                            .size(width = 200.dp, height = 112.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { toggleTheme() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawOval(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.Black.copy(alpha = if (activeIsDay) 0.35f else 0.85f), Color.Transparent),
+                                    center = Offset(size.width / 2f, size.height * 0.88f),
+                                    radius = size.width * 0.52f
+                                ),
+                                topLeft = Offset(size.width * 0.05f, size.height * 0.72f),
+                                size = Size(size.width * 0.9f, size.height * 0.28f)
+                            )
+                        }
+                        Image(
+                            painter = painterResource(id = R.drawable.car_model3),
+                            contentDescription = "Tesla Model 3 Highland",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
-                    Image(
-                        painter = painterResource(id = R.drawable.car_model3),
-                        contentDescription = "Tesla Model 3 Highland",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
+
+                    GradientSpeedometer240(
+                        speed = smoothSpeedKmh,
+                        displayedSpeedInt = displayedSpeedInt,
+                        maxSpeed = 240f,
+                        isDay = activeIsDay,
+                        isTestDriving = isTestDriving,
+                        onClickSpeedometer = toggleTestDrive,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 24.dp, top = 16.dp)
+                            .size(275.dp)
+                    )
+
+                    CircularTripGauge(
+                        distanceKm = totalDistanceMeters / 1000f,
+                        driveTimeSec = tripDurationSec,
+                        isDay = activeIsDay,
+                        onResetTrip = resetTrip,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 24.dp, top = 16.dp)
+                            .size(275.dp)
                     )
                 }
-
-                GradientSpeedometer240(
-                    speed = smoothSpeedKmh,
-                    displayedSpeedInt = displayedSpeedInt,
-                    maxSpeed = 240f,
-                    isDay = activeIsDay,
-                    isTestDriving = isTestDriving,
-                    onClickSpeedometer = toggleTestDrive,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 24.dp, top = 16.dp)
-                        .size(275.dp)
-                )
-
-                CircularTripGauge(
-                    distanceKm = totalDistanceMeters / 1000f,
-                    driveTimeSec = tripDurationSec,
-                    isDay = activeIsDay,
-                    onResetTrip = resetTrip,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 24.dp, top = 16.dp)
-                        .size(275.dp)
-                )
             }
-        } else {
-            val xmasTopColor by animateColorAsState(
-                targetValue = if (activeIsDay) Color(0xFFFFF1F2) else Color(0xFF1A0306),
-                animationSpec = tween(450), label = "xmas_top"
-            )
-            val xmasBottomColor by animateColorAsState(
-                targetValue = if (activeIsDay) Color(0xFFFFE4E6) else Color(0xFF3A060D),
-                animationSpec = tween(450), label = "xmas_bottom"
-            )
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(xmasTopColor, xmasBottomColor)))
-            ) {
-                Theme2SkyBackground(
-                    weather = activeWeather,
-                    isDay = activeIsDay,
-                    elapsedSec = elapsedSec,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.62f)
+            ClusterTheme.CHRISTMAS -> {
+                val xmasTopColor by animateColorAsState(
+                    targetValue = if (activeIsDay) Color(0xFFFFF1F2) else Color(0xFF1A0306),
+                    animationSpec = tween(450), label = "xmas_top"
                 )
-
-                ChristmasTreeHighwayRoadCanvas(
-                    roadOffset = roadScrollPhase,
-                    elapsedSec = elapsedSec,
-                    isDay = activeIsDay,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.45f)
-                        .align(Alignment.BottomCenter)
+                val xmasBottomColor by animateColorAsState(
+                    targetValue = if (activeIsDay) Color(0xFFFFE4E6) else Color(0xFF3A060D),
+                    animationSpec = tween(450), label = "xmas_bottom"
                 )
 
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 24.dp)
-                        .size(width = 215.dp, height = 128.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { toggleTheme() },
-                    contentAlignment = Alignment.Center
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(xmasTopColor, xmasBottomColor)))
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawOval(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color.Black.copy(alpha = if (activeIsDay) 0.35f else 0.85f), Color.Transparent),
-                                center = Offset(size.width / 2f, size.height * 0.88f),
-                                radius = size.width * 0.52f
-                            ),
-                            topLeft = Offset(size.width * 0.05f, size.height * 0.72f),
-                            size = Size(size.width * 0.9f, size.height * 0.28f)
+                    Theme2SkyBackground(
+                        weather = activeWeather,
+                        isDay = activeIsDay,
+                        elapsedSec = elapsedSec,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.62f)
+                    )
+
+                    ChristmasTreeHighwayRoadCanvas(
+                        roadOffset = roadScrollPhase,
+                        elapsedSec = elapsedSec,
+                        isDay = activeIsDay,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.45f)
+                            .align(Alignment.BottomCenter)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 24.dp)
+                            .size(width = 215.dp, height = 128.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { toggleTheme() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawOval(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.Black.copy(alpha = if (activeIsDay) 0.35f else 0.85f), Color.Transparent),
+                                    center = Offset(size.width / 2f, size.height * 0.88f),
+                                    radius = size.width * 0.52f
+                                ),
+                                topLeft = Offset(size.width * 0.05f, size.height * 0.72f),
+                                size = Size(size.width * 0.9f, size.height * 0.28f)
+                            )
+                        }
+                        Image(
+                            painter = painterResource(id = R.drawable.sleigh_santa),
+                            contentDescription = "Santa Sleigh",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
-                    Image(
-                        painter = painterResource(id = R.drawable.sleigh_santa),
-                        contentDescription = "Santa Sleigh",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
+
+                    ChristmasRedSpeedometer240(
+                        speed = smoothSpeedKmh,
+                        displayedSpeedInt = displayedSpeedInt,
+                        maxSpeed = 240f,
+                        isDay = activeIsDay,
+                        isTestDriving = isTestDriving,
+                        elapsedSec = elapsedSec,
+                        onClickSpeedometer = toggleTestDrive,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 24.dp, top = 16.dp)
+                            .size(275.dp)
+                    )
+
+                    ChristmasTripGauge(
+                        distanceKm = totalDistanceMeters / 1000f,
+                        driveTimeSec = tripDurationSec,
+                        isDay = activeIsDay,
+                        elapsedSec = elapsedSec,
+                        onResetTrip = resetTrip,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 24.dp, top = 16.dp)
+                            .size(275.dp)
                     )
                 }
+            }
 
-                ChristmasRedSpeedometer240(
-                    speed = smoothSpeedKmh,
-                    displayedSpeedInt = displayedSpeedInt,
-                    maxSpeed = 240f,
-                    isDay = activeIsDay,
-                    isTestDriving = isTestDriving,
-                    elapsedSec = elapsedSec,
-                    onClickSpeedometer = toggleTestDrive,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 24.dp, top = 16.dp)
-                        .size(275.dp)
-                )
+            ClusterTheme.MAP_SPLIT -> {
+                val mapLat = lastLocation?.latitude ?: 37.5665
+                val mapLng = lastLocation?.longitude ?: 126.9780
 
-                ChristmasTripGauge(
-                    distanceKm = totalDistanceMeters / 1000f,
-                    driveTimeSec = tripDurationSec,
-                    isDay = activeIsDay,
-                    elapsedSec = elapsedSec,
-                    onResetTrip = resetTrip,
+                Row(
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 24.dp, top = 16.dp)
-                        .size(275.dp)
-                )
+                        .fillMaxSize()
+                        .background(Color(0xFF040A12))
+                        .padding(top = 48.dp, bottom = 28.dp, start = 16.dp, end = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(0.32f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        GradientSpeedometer240(
+                            speed = smoothSpeedKmh,
+                            displayedSpeedInt = displayedSpeedInt,
+                            maxSpeed = 240f,
+                            isDay = activeIsDay,
+                            isTestDriving = isTestDriving,
+                            onClickSpeedometer = toggleTestDrive,
+                            modifier = Modifier.size(250.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(0.28f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        NeonHighwayRoadCanvas(
+                            roadOffset = roadScrollPhase,
+                            isDay = activeIsDay,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight(0.65f)
+                        )
+                        Image(
+                            painter = painterResource(id = R.drawable.car_model3),
+                            contentDescription = "Tesla Model 3",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .padding(bottom = 16.dp)
+                                .size(width = 160.dp, height = 96.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { toggleTheme() }
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(0.40f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.dp, Color(0x5522D3EE), RoundedCornerShape(16.dp))
+                    ) {
+                        MapLibreMapView(
+                            lat = mapLat,
+                            lng = mapLng,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
             }
         }
 
@@ -2375,6 +2448,7 @@ fun WeatherPrecipitationOverlay(
         }
     }
 }
+
 @Composable
 fun MapLibreMapView(
     lat: Double,
@@ -2393,6 +2467,15 @@ fun MapLibreMapView(
                     .zoom(14.0)
                     .build()
             }
+        }
+    }
+
+    LaunchedEffect(lat, lng) {
+        mapView.getMapAsync { map ->
+            map.cameraPosition = CameraPosition.Builder()
+                .target(LatLng(lat, lng))
+                .zoom(14.0)
+                .build()
         }
     }
 
